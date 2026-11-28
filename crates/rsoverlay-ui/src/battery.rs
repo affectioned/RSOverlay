@@ -62,6 +62,18 @@ pub fn paint_device_icon(ui: &egui::Ui, r: &BatteryReading, rect: egui::Rect, ti
 #[derive(Default)]
 pub struct BatteryEstimator {
     hist: std::collections::HashMap<u32, (bool, std::collections::VecDeque<(f64, f32)>)>,
+    /// Device id → its kind (both hands are "controller"), for borrowing
+    /// a sibling's drain rate.
+    kinds: std::collections::HashMap<u32, String>,
+}
+
+/// Both controllers of a pair are one kind; anything else is its own.
+fn kind(label: &str) -> String {
+    if label.ends_with("hand") {
+        "controller".into()
+    } else {
+        label.to_owned()
+    }
 }
 
 pub const EST_WINDOW_S: f64 = 15.0 * 60.0;
@@ -89,10 +101,54 @@ impl BatteryEstimator {
             }
         }
         self.hist.retain(|id, _| readings.iter().any(|r| r.id == *id));
+        self.kinds = readings.iter().map(|r| (r.id, kind(&r.label))).collect();
     }
 
+    /// Playtime from the device's own history; until it has enough, a
+    /// discharging controller borrows the other controller's drain rate
+    /// (tester: only one of two controllers showed a playtime: one had
+    /// dropped 2 % already, the other not yet).
     pub fn estimate(&self, r: &BatteryReading) -> Option<Estimate> {
-        let (charging, q) = self.hist.get(&r.id)?;
+        if let Some(e) = self.own(r) {
+            return Some(e);
+        }
+        let (charging, _) = self.hist.get(&r.id)?;
+        if *charging {
+            return None;
+        }
+        let k = self.kinds.get(&r.id)?;
+        let rate = self
+            .kinds
+            .iter()
+            .filter(|(id, kk)| **id != r.id && *kk == k)
+            .filter_map(|(id, _)| self.slope(*id))
+            .filter(|(slope, charging)| !charging && *slope < 0.0)
+            .map(|(slope, _)| -slope)
+            .next()?;
+        let secs = f64::from(r.fraction) / rate;
+        (secs.is_finite() && secs < 48.0 * 3600.0).then_some(Estimate { secs, charging: false })
+    }
+
+    fn own(&self, r: &BatteryReading) -> Option<Estimate> {
+        let (slope, charging) = self.slope(r.id)?;
+        let secs = if charging {
+            if slope <= 0.0 {
+                return None;
+            }
+            f64::from(1.0 - r.fraction) / slope
+        } else {
+            if slope >= 0.0 {
+                return None;
+            }
+            f64::from(r.fraction) / -slope
+        };
+        (secs.is_finite() && secs < 48.0 * 3600.0).then_some(Estimate { secs, charging })
+    }
+
+    /// Least-squares fraction per second over the window, once there's
+    /// enough history to trust it.
+    fn slope(&self, id: u32) -> Option<(f64, bool)> {
+        let (charging, q) = self.hist.get(&id)?;
         let (t0, f0) = *q.front()?;
         let (t1, _) = *q.back()?;
         let span = t1 - t0;
@@ -114,19 +170,7 @@ impl BatteryEstimator {
         if den <= 0.0 {
             return None;
         }
-        let slope = num / den;
-        let secs = if *charging {
-            if slope <= 0.0 {
-                return None;
-            }
-            f64::from(1.0 - r.fraction) / slope
-        } else {
-            if slope >= 0.0 {
-                return None;
-            }
-            f64::from(r.fraction) / -slope
-        };
-        (secs.is_finite() && secs < 48.0 * 3600.0).then_some(Estimate { secs, charging: *charging })
+        Some((num / den, *charging))
     }
 }
 
@@ -479,6 +523,23 @@ mod tests {
 
     fn rd(id: u32, f: f32, charging: bool) -> BatteryReading {
         BatteryReading { id, label: "HMD".into(), fraction: f, charging, ..Default::default() }
+    }
+
+    #[test]
+    fn a_controller_without_history_yet_borrows_its_pairs_rate() {
+        let hand = |id, label: &str, f| BatteryReading { id, label: label.into(), fraction: f, charging: false, ..Default::default() };
+        let mut e = BatteryEstimator::default();
+        // Left drains 1 %/min; right has sat on 80 % so far.
+        for i in 0..=120 {
+            let t = i as f64 * 5.0;
+            e.update(t, &[hand(1, "Left hand", 0.9 - t as f32 / 6000.0), hand(2, "Right hand", 0.8)]);
+        }
+        let right = hand(2, "Right hand", 0.8);
+        let est = e.estimate(&right).expect("borrowed estimate");
+        assert!((est.secs - 0.8 * 6000.0).abs() < 300.0, "{}", est.secs);
+        // The headset never borrows from a controller.
+        e.update(605.0, &[hand(1, "Left hand", 0.8), hand(2, "Right hand", 0.8), BatteryReading { id: 0, label: "HMD".into(), fraction: 0.7, ..Default::default() }]);
+        assert!(e.estimate(&BatteryReading { id: 0, label: "HMD".into(), fraction: 0.7, ..Default::default() }).is_none());
     }
 
     #[test]

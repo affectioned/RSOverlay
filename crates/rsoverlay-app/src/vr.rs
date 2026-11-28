@@ -403,6 +403,9 @@ mod imp {
     /// Where a freshly summoned dashboard goes: in front of the HMD along
     /// its *horizontal* gaze, a little below eye line, upright and facing
     /// the wearer (overlays are visible from their +Z side).
+    /// How far behind the dashboard a window opened from it appears.
+    const SPAWN_BEHIND_DASH_M: f32 = 0.45;
+
     fn summon_pose(hmd: &HmdMatrix34_t) -> Affine3A {
         let h = to_affine(hmd);
         let fwd = -h.matrix3.z_axis;
@@ -1172,8 +1175,10 @@ mod imp {
             if let Some(a) = &actions {
                 for (s, h) in a.iter().enumerate() {
                     let state = (h.click, h.grab, h.right_mod, h.middle_mod, h.right_click, h.middle_click, h.aim.is_some());
+                    // Debug only: a resting thumb flips the modifier
+                    // touches several times a second (a quarter of the log).
                     if state != seen_input[s] {
-                        info!(
+                        tracing::debug!(
                             "input {}: click {} grab {} right-mod {} middle-mod {} right-click {} middle-click {} aim-pose {}",
                             if s == 0 { "left" } else { "right" },
                             state.0, state.1, state.2, state.3, state.4, state.5, state.6
@@ -2505,11 +2510,13 @@ mod imp {
                     warn!("window overlay limit ({MAX_WINDOWS}) reached");
                 } else if let Some(h) = &hmd {
                     // Behind the dashboard, fanned to the right per
-                    // already-open window.
+                    // already-open window. Far enough back that it isn't
+                    // pressed against the dashboard (tester: 20 cm was
+                    // "too close ... hard to move").
                     let base = summon_pose(h);
                     let fwd = -base.matrix3.z_axis;
                     let side = base.matrix3.x_axis * (0.25 * wins.len() as f32);
-                    let world = Affine3A { translation: base.translation + fwd * 0.20 + side, ..base };
+                    let world = Affine3A { translation: base.translation + fwd * SPAWN_BEHIND_DASH_M + side, ..base };
                     win_seq += 1;
                     match open_window(&overlay, &gpu, win_seq, src, world, &dev_view.sources.icons) {
                         Ok(w) => wins.push(w),

@@ -366,7 +366,9 @@ impl VrKeyboard {
     }
 
     fn refresh_labels(&mut self, time: f64) {
-        let hkl = physical::foreground_layout();
+        // Off layouts Windows loaded on its own (tester: "shows British
+        // English" with only US + Czech set up).
+        let hkl = physical::ensure_user_layout();
         let mods = LabelMods {
             shift: self.mod_active(Mod::Shift),
             altgr: self.mod_active(Mod::AltGr),

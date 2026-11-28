@@ -584,7 +584,7 @@ impl Default for DevView {
             layouts: Default::default(),
             layout_request: None,
             wrist_slot: 0,
-            media_theme: false,
+            media_theme: true,
             art: None,
             media_worker: None,
             wrist_buttons: crate::wrist::compact::DEFAULT_ACTIONS,
@@ -1997,7 +1997,7 @@ impl Default for KeyboardPrefs {
     fn default() -> Self {
         Self {
             opacity: 1.0,
-            sounds: true,
+            sounds: false,
             volume: 0.4,
             pack: String::new(),
             packs: Vec::new(),
@@ -2019,7 +2019,11 @@ fn keyboard_card(ui: &mut egui::Ui, kb: &mut KeyboardPrefs, accent: egui::Color3
             crate::theme::fit_slider(ui);
             ui.add(egui::Slider::new(&mut kb.opacity, 0.2..=1.0).fixed_decimals(2));
         });
-        ui.checkbox(&mut kb.sounds, "Typing sounds").on_hover_text("A short click on every key press of the VR keyboard");
+        ui.horizontal(|ui| {
+            ui.label(theme::body_muted("Key presses"));
+            ui.selectable_value(&mut kb.sounds, false, "Haptics only (silent)").on_hover_text("Every key press buzzes the controller, no sound");
+            ui.selectable_value(&mut kb.sounds, true, "Sounds + haptics").on_hover_text("A soft tap sound as well as the buzz");
+        });
         ui.add_enabled_ui(kb.sounds, |ui| {
             ui.horizontal(|ui| {
                 ui.label(theme::body_muted("Volume"));
@@ -2028,13 +2032,13 @@ fn keyboard_card(ui: &mut egui::Ui, kb: &mut KeyboardPrefs, accent: egui::Color3
             });
             ui.horizontal(|ui| {
                 ui.label(theme::body_muted("Sound pack"));
-                // A retired built-in ("builtin:…") plays the recording too.
+                // A retired built-in ("builtin:…") plays the default.
                 if !rsoverlay_audio::typing::valid_pack_name(&kb.pack) {
                     kb.pack.clear();
                 }
-                let current = if kb.pack.is_empty() { "Keychron (recorded)".to_string() } else { kb.pack.clone() };
+                let current = if kb.pack.is_empty() { "Soft (default)".to_string() } else { kb.pack.clone() };
                 egui::ComboBox::from_id_source("sound-pack").selected_text(current).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut kb.pack, String::new(), "Keychron (recorded)");
+                    ui.selectable_value(&mut kb.pack, String::new(), "Soft (default)");
                     for p in &kb.packs {
                         ui.selectable_value(&mut kb.pack, p.clone(), p);
                     }
@@ -2048,9 +2052,6 @@ fn keyboard_card(ui: &mut egui::Ui, kb: &mut KeyboardPrefs, accent: egui::Color3
                 "Add a pack: a folder in {} with key.wav, space.wav, enter.wav, backspace.wav and/or modifier.wav (16-bit PCM). Add takes as key2.wav, key3.wav ... (up to 8 per key) and they play shuffled. Missing files use the built-in sound.",
                 rsoverlay_core::config::sounds_dir().display()
             ));
-            if kb.pack.is_empty() {
-                ui.label(theme::caption(rsoverlay_audio::typing::KEYCHRON_CREDIT));
-            }
         });
         ui.add_space(8.0);
         voice_typing(ui, kb);

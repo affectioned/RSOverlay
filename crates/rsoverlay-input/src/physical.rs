@@ -62,20 +62,103 @@ mod imp {
         Ok(())
     }
 
-    /// Installed keyboard layouts (input languages).
-    pub fn layout_count() -> usize {
-        // SAFETY: a null buffer only asks for the count.
-        unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(None).max(0) as usize }
+    /// Every layout Windows has loaded, including ones the user never
+    /// added (a UK system locale loads en-GB layouts behind your back).
+    fn loaded_layouts() -> Vec<isize> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList;
+        // SAFETY: count first, then a buffer of that size.
+        unsafe {
+            let n = GetKeyboardLayoutList(None).max(0) as usize;
+            let mut v = vec![HKL::default(); n];
+            let got = GetKeyboardLayoutList(Some(&mut v)).max(0) as usize;
+            v.truncate(got);
+            v.into_iter().map(|h| h.0).collect()
+        }
     }
 
-    /// Ask the focused window to switch to the next installed layout
-    /// (what Windows' own language hotkey does).
-    pub fn next_layout() -> bool {
+    fn reg_sz(key: &str, name: &str) -> Option<String> {
+        use windows::core::HSTRING;
+        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+        let mut buf = [0u16; 64];
+        let mut len = std::mem::size_of_val(&buf) as u32;
+        // SAFETY: buffer and its byte length.
+        let r = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+        };
+        if r.is_err() {
+            return None;
+        }
+        let n = (len as usize / 2).saturating_sub(1).min(buf.len());
+        Some(String::from_utf16_lossy(&buf[..n]))
+    }
+
+    /// The layouts the user added in Settings (`Keyboard Layout\Preload`,
+    /// with `Substitutes`), as KLIDs like 0x00000409 / 0x00010405.
+    fn user_klids() -> Vec<u32> {
+        (1..=32)
+            .map_while(|i| reg_sz(r"Keyboard Layout\Preload", &i.to_string()))
+            .filter_map(|k| {
+                let k = reg_sz(r"Keyboard Layout\Substitutes", &k).unwrap_or(k);
+                u32::from_str_radix(k.trim(), 16).ok()
+            })
+            .collect()
+    }
+
+    /// The loaded layouts the user actually set up (all of them if the
+    /// list can't be read).
+    fn user_layouts() -> Vec<isize> {
+        let loaded = loaded_layouts();
+        let klids = user_klids();
+        let mine: Vec<isize> = loaded.iter().copied().filter(|h| super::is_user_layout(*h, &klids)).collect();
+        if mine.is_empty() {
+            loaded
+        } else {
+            mine
+        }
+    }
+
+    pub fn layout_count() -> usize {
+        user_layouts().len()
+    }
+
+    fn switch_to(hkl: isize) -> bool {
         use windows::Win32::Foundation::{LPARAM, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_INPUTLANGCHANGEREQUEST};
-        const HKL_NEXT: isize = 1;
         // SAFETY: posting a standard message to the foreground window.
-        unsafe { PostMessageW(GetForegroundWindow(), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(HKL_NEXT)).is_ok() }
+        unsafe { PostMessageW(GetForegroundWindow(), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(hkl)).is_ok() }
+    }
+
+    /// Ask the focused window to switch to the user's next layout,
+    /// skipping layouts Windows loaded on its own.
+    pub fn next_layout() -> bool {
+        let mine = user_layouts();
+        let cur = foreground_layout();
+        let next = match mine.iter().position(|h| *h == cur) {
+            Some(i) => mine[(i + 1) % mine.len()],
+            None => match mine.first() {
+                Some(h) => *h,
+                None => return false,
+            },
+        };
+        switch_to(next)
+    }
+
+    /// If the focused window is on a layout the user never added (e.g.
+    /// en-GB from a UK system locale), move it to the user's first one.
+    /// Returns the layout keys will now type with.
+    pub fn ensure_user_layout() -> isize {
+        let cur = foreground_layout();
+        let mine = user_layouts();
+        if mine.contains(&cur) {
+            return cur;
+        }
+        match mine.first() {
+            Some(&h) => {
+                switch_to(h);
+                h
+            }
+            None => cur,
+        }
     }
 
     /// Short name of a layout's language, e.g. "en-US", "de-DE".
@@ -155,6 +238,9 @@ mod imp {
     pub fn next_layout() -> bool {
         false
     }
+    pub fn ensure_user_layout() -> isize {
+        0
+    }
     pub fn layout_name(_hkl: isize) -> String {
         String::new()
     }
@@ -181,9 +267,34 @@ pub fn layout_count() -> usize {
     imp::layout_count()
 }
 
-/// Switch the focused window to the next installed layout.
+/// Switch the focused window to the user's next layout.
 pub fn next_layout() -> bool {
     imp::next_layout()
+}
+
+/// Keep the focused window off layouts the user never added; returns the
+/// layout typing will use.
+pub fn ensure_user_layout() -> isize {
+    imp::ensure_user_layout()
+}
+
+/// Is `hkl` one of the user's layouts (`klids` from `Keyboard
+/// Layout\Preload`)? The HKL's low word is the language; the high word
+/// is the layout: the KLID's low word for a plain layout, 0xFxxx for a
+/// variant (KLID 0x0001_0405 = Czech QWERTY). 0x0409_0809 (US language,
+/// UK keys) and 0x0809_0809 (en-GB) aren't the user's on a US + Czech
+/// setup, even though Windows loaded them.
+pub fn is_user_layout(hkl: isize, klids: &[u32]) -> bool {
+    let lang = (hkl as usize & 0xFFFF) as u32;
+    let dev = ((hkl as usize >> 16) & 0xFFFF) as u32;
+    klids.iter().any(|&k| {
+        (k & 0xFFFF) == lang
+            && if k >> 16 == 0 {
+                dev == (k & 0xFFFF)
+            } else {
+                dev & 0xF000 == 0xF000
+            }
+    })
 }
 
 /// "en-US", "de-DE", … for a layout handle.
@@ -215,5 +326,21 @@ mod tests {
         println!("hkl={hkl:#x} Q-key: {lo:?} / {hi:?}; 2-key shifted: {:?}",
             key_label(ScanKey::new(0x03), LabelMods { shift: true, ..Default::default() }, hkl));
         assert!(lo.is_some() && lo != hi);
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::is_user_layout;
+
+    #[test]
+    fn layouts_windows_loaded_by_itself_are_not_the_users() {
+        // Tester: Settings has US + Czech (QWERTY); a UK system locale
+        // loaded two en-GB layouts too.
+        let klids = [0x0000_0409, 0x0001_0405];
+        assert!(is_user_layout(0x0409_0409, &klids), "US");
+        assert!(is_user_layout(0xFFFF_FFFF_F005_0405_u64 as isize, &klids), "Czech QWERTY (variant)");
+        assert!(!is_user_layout(0x0409_0809, &klids), "US language, UK keys");
+        assert!(!is_user_layout(0x0809_0809, &klids), "en-GB");
     }
 }

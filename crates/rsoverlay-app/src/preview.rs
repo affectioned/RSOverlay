@@ -1487,11 +1487,11 @@ mod config_roundtrip_tests {
         v.cursor_smoothing = 0.25;
         v.scroll_speed = 2.0;
         v.wrist_buttons = 0x15;
-        v.media_theme = true;
+        v.media_theme = false;
         v.wrist_expanded = true;
         v.wrist_compact = 0x1_0105;
         v.keyboard_opacity = 0.7;
-        v.typing_sounds = false;
+        v.typing_sounds = true;
         v.typing_volume = 0.9;
         v.sound_pack = "Thocky".into();
         v.long_press = true;

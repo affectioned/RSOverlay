@@ -1,9 +1,8 @@
 //! Typing sounds for the VR keyboard.
 //!
-//! The built-in sounds are recordings of a real keyboard (see
-//! [`KEYCHRON_CREDIT`]). Users can swap in their own pack: a folder of WAVs
+//! The built-in sounds are a generated soft "thock" (`tools/synth_keys.py`). Users can swap in their own pack: a folder of WAVs
 //! under `sounds/<pack>/` next to config.toml, one file per [`KeySound`];
-//! any file missing falls back to the recorded one.
+//! any file missing falls back to the built-in default.
 //!
 //! Playback is `PlaySoundW(SND_MEMORY | SND_ASYNC)`: fire-and-forget, a new
 //! click cuts the previous one off (fine for ~25 ms ticks), no audio
@@ -44,9 +43,9 @@ impl KeySound {
 /// Custom WAVs larger than this are ignored (a click is a few KB).
 pub const MAX_WAV_BYTES: u64 = 2 << 20;
 
-/// The built-in sound for `kind` at `volume`: its first recorded take.
+/// The built-in sound for `kind` at `volume`: the default pack's first take.
 pub fn builtin(kind: KeySound, volume: f32) -> Vec<u8> {
-    scale_pcm16(keychron_takes(kind)[0], volume).unwrap_or_default()
+    scale_pcm16(soft_takes(kind)[0], volume).unwrap_or_default()
 }
 
 /// Minimal RIFF/WAVE container around mono PCM16 samples (tests build
@@ -162,40 +161,31 @@ pub fn variant_file(kind: KeySound, n: usize) -> String {
     }
 }
 
-/// The built-in recorded pack: a Keychron V1 Ultra (red linear switches)
-/// cut from "Typing on Keychron V1 Ultra (Red Linear Switch).wav" by
-/// C40115, Wikimedia Commons, CC BY 4.0
-/// (https://commons.wikimedia.org/wiki/File:Typing_on_Keychron_V1_Ultra_(Red_Linear_Switch).wav):
-/// single strokes cut out, levelled and faded. Per [`KeySound`], its takes.
-fn keychron_takes(kind: KeySound) -> &'static [&'static [u8]] {
+/// The default pack: a generated, foam-damped "thock" from
+/// `tools/synth_keys.py` (a few damped 300–500 Hz resonances plus a tiny
+/// soft tick, rolled off above ~5 kHz). Three slight pitches for keys,
+/// lower for space (with a stabiliser touch) and Enter, lighter for
+/// modifiers. Tester: the Keychron recording and the Kenney taps both
+/// sounded bad; asked for a generated one.
+fn soft_takes(kind: KeySound) -> &'static [&'static [u8]] {
     match kind {
         KeySound::Key => &[
-            include_bytes!("../assets/keychron/key.wav"),
-            include_bytes!("../assets/keychron/key2.wav"),
-            include_bytes!("../assets/keychron/key3.wav"),
-            include_bytes!("../assets/keychron/key4.wav"),
-            include_bytes!("../assets/keychron/key5.wav"),
-            include_bytes!("../assets/keychron/key6.wav"),
+            include_bytes!("../assets/soft/key.wav"),
+            include_bytes!("../assets/soft/key2.wav"),
+            include_bytes!("../assets/soft/key3.wav"),
         ],
-        KeySound::Space => &[
-            include_bytes!("../assets/keychron/space.wav"),
-            include_bytes!("../assets/keychron/space2.wav"),
-            include_bytes!("../assets/keychron/space3.wav"),
-        ],
-        KeySound::Enter => &[include_bytes!("../assets/keychron/enter.wav")],
-        KeySound::Backspace => &[include_bytes!("../assets/keychron/backspace.wav")],
-        KeySound::Modifier => &[include_bytes!("../assets/keychron/modifier.wav")],
+        KeySound::Space => &[include_bytes!("../assets/soft/space.wav"), include_bytes!("../assets/soft/space2.wav")],
+        KeySound::Enter => &[include_bytes!("../assets/soft/enter.wav")],
+        KeySound::Backspace => &[include_bytes!("../assets/soft/backspace.wav")],
+        KeySound::Modifier => &[include_bytes!("../assets/soft/modifier.wav")],
     }
 }
-
-/// Credit line for the recorded pack (CC BY 4.0 asks for it).
-pub const KEYCHRON_CREDIT: &str = "Keychron V1 Ultra recording by C40115 (Wikimedia Commons), CC BY 4.0";
 
 /// The VR keyboard's sound bank + player. Single-threaded: lives on the
 /// VR loop. Buffers are only replaced after stopping playback, because
 /// `SND_MEMORY | SND_ASYNC` reads them while the click plays.
 pub struct TypingSounds {
-    /// Raw takes (unscaled) per [`KeySound`]; empty = the recorded default.
+    /// Raw takes (unscaled) per [`KeySound`]; empty = the soft default.
     raw: [Vec<Vec<u8>>; 5],
     /// Ready-to-play WAVs at the current volume, at least one per key.
     bank: [Vec<Vec<u8>>; 5],
@@ -228,9 +218,9 @@ impl TypingSounds {
     }
 
     /// Apply the current settings; cheap when nothing changed.
-    /// `pack = None` → the recorded Keychron pack; otherwise a folder under
-    /// `sounds_dir`. Anything else (like the retired synthesised packs'
-    /// "builtin:…" values) is the recorded pack too.
+    /// `pack = None` → the soft default; otherwise a folder under
+    /// `sounds_dir`. Anything else (like the retired built-ins'
+    /// "builtin:…" values) is the default.
     pub fn configure(&mut self, sounds_dir: &Path, pack: Option<&str>, volume: f32) {
         let pack = pack.filter(|p| valid_pack_name(p)).map(str::to_owned);
         let volume = volume.clamp(0.0, 1.0);
@@ -241,7 +231,7 @@ impl TypingSounds {
         stop();
         if pack_changed {
             self.raw = KeySound::ALL.map(|k| match pack.as_deref() {
-                None => keychron_takes(k).iter().map(|b| b.to_vec()).collect(),
+                None => soft_takes(k).iter().map(|b| b.to_vec()).collect(),
                 Some(folder) => {
                     let f = sounds_dir.join(folder);
                     (1..=MAX_VARIANTS).filter_map(|n| read_capped(&f.join(variant_file(k, n)))).collect()
@@ -253,9 +243,9 @@ impl TypingSounds {
         for k in KeySound::ALL {
             let i = k.index();
             let takes: Vec<Vec<u8>> = self.raw[i].iter().filter_map(|w| scale_pcm16(w, volume)).collect();
-            // A pack without this key falls back to the recorded takes.
+            // A pack without this key falls back to the soft default.
             self.bank[i] = if takes.is_empty() {
-                keychron_takes(k).iter().filter_map(|w| scale_pcm16(w, volume)).collect()
+                soft_takes(k).iter().filter_map(|w| scale_pcm16(w, volume)).collect()
             } else {
                 takes
             };
@@ -426,26 +416,43 @@ mod tests {
     }
 
     #[test]
-    fn retired_synthesised_packs_play_the_recording() {
+    fn retired_built_in_packs_play_the_default() {
         let dir = std::env::temp_dir();
         let mut t = TypingSounds::new();
-        for old in ["builtin:thock", "builtin:clicks"] {
+        for old in ["builtin:thock", "builtin:clicks", "builtin:keychron"] {
             assert!(!valid_pack_name(old), "never treated as a folder");
             t.configure(&dir, Some(old), 0.4);
-            assert_eq!(t.takes(KeySound::Key), 6, "{old}");
+            assert_eq!(t.takes(KeySound::Key), 3, "{old}");
         }
     }
 
     #[test]
-    fn recorded_keychron_pack_is_the_default_with_several_takes() {
+    fn soft_taps_are_the_default() {
         let t = TypingSounds::new();
-        assert_eq!(t.takes(KeySound::Key), 6);
-        assert_eq!(t.takes(KeySound::Space), 3);
+        assert_eq!((t.takes(KeySound::Key), t.takes(KeySound::Space)), (3, 2));
         for k in KeySound::ALL {
-            for w in keychron_takes(k) {
+            for w in soft_takes(k) {
                 // Valid 16-bit PCM the player accepts, short.
                 let scaled = scale_pcm16(w, 1.0).expect("16-bit PCM WAV");
                 assert!(scaled.len() < 48_000 * 2 / 8, "{k:?} take under 125 ms");
+            }
+        }
+    }
+
+    /// Tester: typing should be soft and comfy. Every default take is
+    /// low-pitched (first-difference energy well under a 2 kHz tone's
+    /// ~0.08), quiet (peak <= -9 dBFS) and starts without a click.
+    #[test]
+    fn soft_taps_are_soft() {
+        for k in KeySound::ALL {
+            for w in soft_takes(k) {
+                let x: Vec<f64> = w[44..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f64 / 32768.0).collect();
+                let e: f64 = x.iter().map(|v| v * v).sum::<f64>().max(1e-12);
+                let d: f64 = x.windows(2).map(|p| (p[1] - p[0]).powi(2)).sum();
+                assert!(d / e < 0.08, "{k:?} is bright ({:.3})", d / e);
+                let peak = x.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+                assert!(peak <= 0.36, "{k:?} peaks at {:.1} dBFS", 20.0 * peak.log10());
+                assert!(x[0].abs() < 0.01, "{k:?} starts with a click");
             }
         }
     }
@@ -462,7 +469,7 @@ mod tests {
         t.configure(&dir, Some("Mine"), 0.5);
         assert_eq!(t.takes(KeySound::Key), 3);
         assert_eq!(t.takes(KeySound::Space), 1);
-        // Missing files fall back to the recorded takes.
+        // Missing files fall back to the soft default.
         assert_eq!(t.takes(KeySound::Enter), 1);
         assert_eq!(t.bank[KeySound::Enter.index()][0], builtin(KeySound::Enter, 0.5));
         assert_eq!(variant_file(KeySound::Backspace, 4), "backspace4.wav");

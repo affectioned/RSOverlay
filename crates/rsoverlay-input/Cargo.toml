@@ -24,4 +24,5 @@ windows = { workspace = true, features = [
     "Win32_UI_Input_XboxController",
     "Win32_UI_Input_Pointer",
     "Win32_Graphics_Gdi",
+    "Win32_System_Registry",
 ] }
