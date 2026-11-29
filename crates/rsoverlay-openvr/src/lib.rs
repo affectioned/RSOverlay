@@ -1111,6 +1111,15 @@ impl Input<'_> {
         let dev = self.hands[if hand == Hand::Left { 0 } else { 1 }];
         unsafe { (self.t().TriggerHapticVibrationAction)(self.haptic, 0.0, seconds, 160.0, amplitude.clamp(0.0, 1.0), dev) };
     }
+
+    /// Open SteamVR's controller bindings screen for `app_key` (in the
+    /// headset, or on the desktop with `on_desktop`).
+    pub fn open_binding_ui(&self, app_key: &str, on_desktop: bool) -> bool {
+        let Ok(key) = CString::new(app_key) else { return false };
+        // SAFETY: slot 30 (pinned against openvr_capi.h, IVRInput_010);
+        // 0 = no particular action set / device.
+        unsafe { (self.t().OpenBindingUI)(key.as_ptr(), 0, 0, on_desktop) == sys::EVRInputError_None }
+    }
 }
 
 /// Device-local pose: translate `(x, y, z)` metres, then pitch about

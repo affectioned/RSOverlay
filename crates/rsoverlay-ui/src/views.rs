@@ -380,6 +380,9 @@ pub struct DevView {
     /// Set to true when the user clicks "Reset defaults" in the
     /// Appearance card. The main loop consumes it on the next tick.
     pub reset_requested: bool,
+    /// "Controller bindings" in the VR card: open SteamVR's bindings
+    /// screen for RSOverlay (VR mode consumes it).
+    pub bindings_requested: bool,
     /// Spatial placement of the overlay quad. The VR preview reads
     /// this every frame to position the quad; VR mode will too.
     pub placement: Placement,
@@ -542,6 +545,7 @@ impl Default for DevView {
             unread: 0,
             language: crate::i18n::Lang::default(),
             reset_requested: false,
+            bindings_requested: false,
             placement: Placement::default(),
             keyboard: crate::keyboard::Keyboard::default(),
             now_playing: NowPlayingBridge::default(),
@@ -990,7 +994,7 @@ impl DevView {
                         Some("appearance")
                     }
                     1 => {
-                        vr_card(ui, &mut self.vr_left_handed, &mut self.vr_clip_angle, &mut self.vr_wrist_opacity, &mut self.vr_wrist_scale, &mut self.vr_hide_wrist, accent);
+                        vr_card(ui, &mut self.vr_left_handed, &mut self.vr_clip_angle, &mut self.vr_wrist_opacity, &mut self.vr_wrist_scale, &mut self.vr_hide_wrist, &mut self.bindings_requested, accent);
                         Some("vr")
                     }
                     2 => {
@@ -1470,7 +1474,7 @@ impl DevView {
                         self.reset_requested = true;
                     }
                     l.add_space(theme::GUTTER);
-                    vr_card(l, &mut self.vr_left_handed, &mut self.vr_clip_angle, &mut self.vr_wrist_opacity, &mut self.vr_wrist_scale, &mut self.vr_hide_wrist, accent);
+                    vr_card(l, &mut self.vr_left_handed, &mut self.vr_clip_angle, &mut self.vr_wrist_opacity, &mut self.vr_wrist_scale, &mut self.vr_hide_wrist, &mut self.bindings_requested, accent);
                     l.add_space(theme::GUTTER);
                     vr_panels_card(l, &mut self.vr_hide_with_steamvr, &mut self.vr_grab_tilt, &mut self.vr_stick_axis_lock, &mut self.vr_render_scale, &mut self.vr_background_fps, &mut self.vr_size_keep, &mut self.pointer, accent);
                     l.add_space(theme::GUTTER);
@@ -1657,7 +1661,8 @@ fn accessibility_card(ui: &mut egui::Ui, steady: &mut f32, scale: &mut f32, lase
     });
 }
 
-fn vr_card(ui: &mut egui::Ui, left_handed: &mut bool, clip: &mut f32, wrist_opacity: &mut f32, wrist_scale: &mut f32, hide_wrist: &mut bool, accent: egui::Color32) {
+#[allow(clippy::too_many_arguments)]
+fn vr_card(ui: &mut egui::Ui, left_handed: &mut bool, clip: &mut f32, wrist_opacity: &mut f32, wrist_scale: &mut f32, hide_wrist: &mut bool, bindings: &mut bool, accent: egui::Color32) {
     theme::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         card_header(ui, icons::POINTER, "VR", accent);
@@ -1695,6 +1700,9 @@ fn vr_card(ui: &mut egui::Ui, left_handed: &mut bool, clip: &mut f32, wrist_opac
         .on_hover_text("How big the wrist toolbar is. In VR you can also grab it and push the stick left / right.");
         ui.checkbox(hide_wrist, "Hide wrist toolbar")
             .on_hover_text("No wrist overlay at all. Open the dashboard with a double-press of A / X (or the menu button) on the wrist hand.");
+        if ui.button("Controller bindings").on_hover_text("SteamVR's bindings screen for RSOverlay: change which buttons click, grab, scroll and open the wrist. Opens in VR.").clicked() {
+            *bindings = true;
+        }
     });
 }
 

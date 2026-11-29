@@ -46,6 +46,7 @@ fn static_entries() -> Vec<Entry> {
         card("Laser hand", "Settings › VR", "left handed right handed dominant hand wrist", Settings, "VR"),
         card("Hide panels beyond angle", "Settings › VR", "clip angle fade view", Settings, "VR"),
         card("Wrist opacity", "Settings › VR", "watch transparency", Settings, "VR"),
+        card("Controller bindings", "Settings › VR", "steamvr bindings buttons remap rebind input controls", Settings, "VR"),
         card("VR text size", "Settings › Accessibility", "font scale zoom bigger larger", Settings, "Accessibility"),
         card("Laser beams", "Settings › Accessibility", "pointer ray", Settings, "Accessibility"),
         card("Reduce motion", "Settings › Accessibility", "animation transitions", Settings, "Accessibility"),
@@ -155,6 +156,7 @@ mod tests {
         assert_eq!(titles("uac")[0], "Run as administrator");
         assert_eq!(titles("bigger text")[0], "VR text size");
         assert_eq!(titles("left handed")[0], "Laser hand");
+        assert_eq!(titles("bindings")[0], "Controller bindings");
     }
 
     #[test]

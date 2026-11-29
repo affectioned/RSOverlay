@@ -447,12 +447,20 @@ pub struct IVRInputFnTable {
     pub GetPoseActionDataForNextFrame: unsafe extern "system" fn(action: VRActionHandle_t, eOrigin: ETrackingUniverseOrigin, pActionData: *mut InputPoseActionData_t, unActionDataSize: u32, ulRestrictToDevice: VRInputValueHandle_t) -> EVRInputError, // 8
     pub _pad_00b: [*const c_void; 12], // 9..=20: skeletal, dominant hand
     pub TriggerHapticVibrationAction: unsafe extern "system" fn(action: VRActionHandle_t, fStartSecondsFromNow: f32, fDurationSeconds: f32, fFrequency: f32, fAmplitude: f32, ulRestrictToDevice: VRInputValueHandle_t) -> EVRInputError, // 21
+    pub _pad_00c: [*const c_void; 8], // 22..=29: origins, binding info, legacy
+    pub OpenBindingUI: unsafe extern "system" fn(
+        pchAppKey: *const c_char,
+        ulActionSetHandle: VRActionSetHandle_t,
+        ulDeviceHandle: VRInputValueHandle_t,
+        bShowOnDesktop: bool,
+    ) -> EVRInputError, // 30
 }
 
 const _: () = {
     const P: usize = std::mem::size_of::<*const c_void>();
     assert!(std::mem::offset_of!(IVRInputFnTable, GetAnalogActionData) == 6 * P);
     assert!(std::mem::offset_of!(IVRInputFnTable, TriggerHapticVibrationAction) == 21 * P);
+    assert!(std::mem::offset_of!(IVRInputFnTable, OpenBindingUI) == 30 * P);
     assert!(std::mem::size_of::<VRActiveActionSet_t>() == 32);
     assert!(std::mem::size_of::<InputDigitalActionData_t>() == 24);
     assert!(std::mem::offset_of!(InputDigitalActionData_t, bState) == 16);

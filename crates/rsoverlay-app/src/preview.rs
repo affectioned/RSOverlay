@@ -1170,6 +1170,10 @@ pub fn run(
                             seed_dev_view(&mut dev_view, &base, &TestHooks::default());
                             dev_view.reset_requested = false;
                         }
+                        // SteamVR's bindings screen needs RSOverlay running in VR.
+                        if std::mem::take(&mut dev_view.bindings_requested) {
+                            tracing::info!("controller bindings: open them from the dashboard in VR");
+                        }
                         if std::mem::take(&mut dev_view.updates.restart_requested) {
                             persister.tick(&config_from_dev_view(&dev_view, &config_base));
                             persister.flush();

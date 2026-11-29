@@ -3065,6 +3065,12 @@ mod imp {
                 crate::preview::seed_dev_view(&mut dev_view, &rsoverlay_core::Config::default(), &crate::preview::TestHooks::default());
                 dev_view.reset_requested = false;
             }
+            if std::mem::take(&mut dev_view.bindings_requested) {
+                match &input {
+                    Some(i) if i.open_binding_ui(APP_KEY, false) => info!("opened SteamVR's bindings screen"),
+                    _ => warn!("SteamVR didn't open the bindings screen"),
+                }
+            }
             if let Some(cfg) = persister.poll_external_change() {
                 crate::preview::seed_dev_view(&mut dev_view, &cfg, &crate::preview::TestHooks::default());
             }
