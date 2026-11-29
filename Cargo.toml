@@ -20,7 +20,7 @@ members = [
 version = "0.2.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/affectioned/RSOverlay"
+repository = "https://github.com/rsvr-apps/RSOverlay"
 # An app, not libraries: never published to crates.io. Also lets
 # cargo-deny accept the path-only internal dependencies.
 publish = false

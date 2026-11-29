@@ -20,7 +20,7 @@ There are two channels:
    --screenshot`, `--settings-cards`, see `docs/store/README.md`), commit
    them (refresh `docs/store/` or add `docs/releases/<tag>/`), and link them
    with the URL pinned to the tag so the release keeps its own pictures:
-   `![Caption](https://raw.githubusercontent.com/affectioned/RSOverlay/<tag>/docs/store/<file>.png)`.
+   `![Caption](https://raw.githubusercontent.com/rsvr-apps/RSOverlay/<tag>/docs/store/<file>.png)`.
    The in-app "What's new" skips image lines. Copy the
    shape of an earlier one. Commit both.
 3. Tag and push:
@@ -46,7 +46,7 @@ allowed), otherwise the workflow stops before building.
 ### How the update notice works
 
 - At startup and every 6 hours, RSOverlay asks
-  `api.github.com/repos/affectioned/RSOverlay/releases` (one anonymous GET,
+  `api.github.com/repos/rsvr-apps/RSOverlay/releases` (one anonymous GET,
   generic User-Agent, nothing about the user is sent).
 - If a newer version exists and **Install updates automatically** is on
   (the default), the background worker downloads the release's

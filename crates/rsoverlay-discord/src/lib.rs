@@ -106,7 +106,7 @@ fn current_details() -> Details {
 }
 
 /// Where the "Get RSOverlay" button points.
-pub const REPO_URL: &str = "https://github.com/affectioned/RSOverlay";
+pub const REPO_URL: &str = "https://github.com/rsvr-apps/RSOverlay";
 
 /// Discord caps presence strings at 128 bytes (and wants ≥ 2 chars).
 /// Truncates on a char boundary, adding "…" when cut. O(n).

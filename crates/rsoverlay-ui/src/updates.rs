@@ -621,7 +621,7 @@ mod tests {
 mod auto_install {
     use super::*;
 
-    const BASE: &str = "https://github.com/affectioned/RSOverlay/releases/download/v9.9.9/";
+    const BASE: &str = "https://github.com/rsvr-apps/RSOverlay/releases/download/v9.9.9/";
 
     fn release() -> Release {
         Release {

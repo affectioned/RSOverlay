@@ -19,13 +19,13 @@ Screenshots are rendered by the built-in VR preview (`--vr-preview --scene …`)
 with mock window contents. See [docs/store](docs/store/README.md).</sub>
 
 > **Status:** early testing. Grab the latest test build from
-> [Releases](https://github.com/affectioned/RSOverlay/releases); a Steam
+> [Releases](https://github.com/rsvr-apps/RSOverlay/releases); a Steam
 > release is planned.
 
 ## Download
 
 1. Download `RSOverlay-<version>-windows-x64.zip` from
-   [Releases](https://github.com/affectioned/RSOverlay/releases) and unzip it
+   [Releases](https://github.com/rsvr-apps/RSOverlay/releases) and unzip it
    anywhere.
 2. Double-click `rsoverlay.exe`. With SteamVR and your headset available it
    starts in VR; otherwise it opens the desktop settings window. From then

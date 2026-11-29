@@ -9,14 +9,14 @@
 //! Nothing about the user or their machine is sent.
 
 /// GitHub `owner/repo` the releases come from.
-pub const REPO: &str = "affectioned/RSOverlay";
+pub const REPO: &str = "rsvr-apps/RSOverlay";
 
 /// Every release page link must start with this (it's opened in the
 /// browser, so never trust a URL from the response blindly).
-pub const RELEASES_URL: &str = "https://github.com/affectioned/RSOverlay/releases";
+pub const RELEASES_URL: &str = "https://github.com/rsvr-apps/RSOverlay/releases";
 
 /// Where testers report problems.
-pub const ISSUES_URL: &str = "https://github.com/affectioned/RSOverlay/issues";
+pub const ISSUES_URL: &str = "https://github.com/rsvr-apps/RSOverlay/issues";
 
 /// This build's version: the release tag the build was made from (set
 /// by the release workflow, e.g. "0.1.0-beta.3"), else the Cargo version
@@ -43,8 +43,8 @@ pub const NOTES: Option<&str> = option_env!("RSO_NOTES");
 
 /// Owners whose release pages and downloads are trusted: the original
 /// account, and the rsvr-apps organization the repository moves to.
-/// The check still asks the old address: GitHub redirects it after the
-/// move, and the releases it returns then live under rsvr-apps.
+/// Builds from before the move ask the old address, which GitHub
+/// redirects; the releases it returns live under rsvr-apps.
 pub const OWNERS: [&str; 2] = ["affectioned", "rsvr-apps"];
 
 fn repo_name() -> &'static str {
@@ -535,21 +535,21 @@ mod tests {
     fn beta_builds_are_offered_the_next_beta() {
         // The bug this guards: comparing against the bare Cargo version
         // ("0.1.0") hid every 0.1.0-beta.N from beta testers.
-        let list = r#"[{"tag_name":"v0.1.0-beta.3","html_url":"https://github.com/affectioned/RSOverlay/releases/tag/v0.1.0-beta.3","draft":false,"prerelease":true}]"#;
+        let list = r#"[{"tag_name":"v0.1.0-beta.3","html_url":"https://github.com/rsvr-apps/RSOverlay/releases/tag/v0.1.0-beta.3","draft":false,"prerelease":true}]"#;
         assert!(newest_from_json(list, "0.1.0-beta.2", true).is_some());
         assert!(newest_from_json(list, "0.1.0", true).is_none());
     }
 
     #[test]
     fn release_assets_and_notes_are_read_only_from_this_repo() {
-        let list = r##"[{"tag_name":"v9.0.0","html_url":"https://github.com/affectioned/RSOverlay/releases/tag/v9.0.0","body":"New\n- thing",
+        let list = r##"[{"tag_name":"v9.0.0","html_url":"https://github.com/rsvr-apps/RSOverlay/releases/tag/v9.0.0","body":"New\n- thing",
             "assets":[
-              {"name":"RSOverlay-v9.0.0-windows-x64.exe","browser_download_url":"https://github.com/affectioned/RSOverlay/releases/download/v9.0.0/RSOverlay-v9.0.0-windows-x64.exe"},
-              {"name":"RSOverlay-v9.0.0-windows-x64.exe.sha256","browser_download_url":"https://github.com/affectioned/RSOverlay/releases/download/v9.0.0/RSOverlay-v9.0.0-windows-x64.exe.sha256"}]},
-          {"tag_name":"v8.0.0","html_url":"https://github.com/affectioned/RSOverlay/releases/tag/v8.0.0",
+              {"name":"RSOverlay-v9.0.0-windows-x64.exe","browser_download_url":"https://github.com/rsvr-apps/RSOverlay/releases/download/v9.0.0/RSOverlay-v9.0.0-windows-x64.exe"},
+              {"name":"RSOverlay-v9.0.0-windows-x64.exe.sha256","browser_download_url":"https://github.com/rsvr-apps/RSOverlay/releases/download/v9.0.0/RSOverlay-v9.0.0-windows-x64.exe.sha256"}]},
+          {"tag_name":"v8.0.0","html_url":"https://github.com/rsvr-apps/RSOverlay/releases/tag/v8.0.0",
             "assets":[
               {"name":"RSOverlay-v8.0.0-windows-x64.exe","browser_download_url":"https://evil.example/x.exe"},
-              {"name":"RSOverlay-v8.0.0-windows-x64.exe.sha256","browser_download_url":"https://github.com/affectioned/RSOverlay/releases/download/v8.0.0/x.sha256"}]}]"##;
+              {"name":"RSOverlay-v8.0.0-windows-x64.exe.sha256","browser_download_url":"https://github.com/rsvr-apps/RSOverlay/releases/download/v8.0.0/x.sha256"}]}]"##;
         let r = newest_from_json(list, "1.0.0", false).unwrap();
         assert_eq!(r.tag, "v9.0.0");
         assert!(r.notes.contains("thing"));
@@ -584,7 +584,7 @@ mod tests {
 
     #[test]
     fn issue_link_carries_the_version() {
-        assert!(new_issue_url().starts_with("https://github.com/affectioned/RSOverlay/issues/new?body="));
+        assert!(new_issue_url().starts_with("https://github.com/rsvr-apps/RSOverlay/issues/new?body="));
         assert!(new_issue_url().contains(CURRENT));
     }
 
@@ -601,11 +601,11 @@ mod tests {
     }
 
     const LIST: &str = r#"[
-        {"tag_name":"v0.3.0-beta.1","html_url":"https://github.com/affectioned/RSOverlay/releases/tag/v0.3.0-beta.1","draft":false,"prerelease":true},
-        {"tag_name":"v0.2.0","html_url":"https://github.com/affectioned/RSOverlay/releases/tag/v0.2.0","draft":false,"prerelease":false},
-        {"tag_name":"v9.0.0","html_url":"https://github.com/affectioned/RSOverlay/releases/tag/v9.0.0","draft":true,"prerelease":false},
+        {"tag_name":"v0.3.0-beta.1","html_url":"https://github.com/rsvr-apps/RSOverlay/releases/tag/v0.3.0-beta.1","draft":false,"prerelease":true},
+        {"tag_name":"v0.2.0","html_url":"https://github.com/rsvr-apps/RSOverlay/releases/tag/v0.2.0","draft":false,"prerelease":false},
+        {"tag_name":"v9.0.0","html_url":"https://github.com/rsvr-apps/RSOverlay/releases/tag/v9.0.0","draft":true,"prerelease":false},
         {"tag_name":"v8.0.0","html_url":"https://evil.example/RSOverlay/releases/tag/v8.0.0","draft":false,"prerelease":false},
-        {"tag_name":"v0.1.0","html_url":"https://github.com/affectioned/RSOverlay/releases/tag/v0.1.0","draft":false,"prerelease":false}
+        {"tag_name":"v0.1.0","html_url":"https://github.com/rsvr-apps/RSOverlay/releases/tag/v0.1.0","draft":false,"prerelease":false}
     ]"#;
 
     #[test]
@@ -638,7 +638,7 @@ mod live {
     #[test]
     #[ignore]
     fn live_download_follows_the_redirect() {
-        let url = "https://github.com/affectioned/RSOverlay/releases/download/v0.2.0-beta.1/RSOverlay-v0.2.0-beta.1-windows-x64.zip.sha256";
+        let url = "https://github.com/rsvr-apps/RSOverlay/releases/download/v0.2.0-beta.1/RSOverlay-v0.2.0-beta.1-windows-x64.zip.sha256";
         let mut seen = Vec::new();
         let body = super::get_url(url, 4096, &mut |d, t| seen.push((d, t))).expect("downloaded");
         let text = String::from_utf8(body).unwrap();
@@ -656,7 +656,7 @@ mod sandbox {
     use super::*;
     use std::path::PathBuf;
 
-    const BASE: &str = "https://github.com/affectioned/RSOverlay/releases/download/v9.9.9/";
+    const BASE: &str = "https://github.com/rsvr-apps/RSOverlay/releases/download/v9.9.9/";
 
     fn release() -> Release {
         Release {
