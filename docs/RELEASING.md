@@ -6,7 +6,7 @@ There are two channels:
 |---|---|---|
 | Built by | `.github/workflows/release.yml`, job `github` | same workflow, job `steam` (off for now) |
 | Cargo features | default | `--features steam` |
-| Updates | In-app notice (Settings › Updates). The user decides; nothing installs itself. | Steam updates it automatically. No in-app notice. |
+| Updates | Installed automatically in the background (Settings › Updates), starts at the next start; can be turned off. | Steam updates it automatically. No in-app notice. |
 | Testers | Pre-releases (`v0.2.0-beta.1`), opt-in via "Include test builds" | A Steam beta branch (default `testers`) |
 
 ## Cutting a GitHub release
@@ -48,12 +48,31 @@ allowed), otherwise the workflow stops before building.
 - At startup and every 6 hours, RSOverlay asks
   `api.github.com/repos/affectioned/RSOverlay/releases` (one anonymous GET,
   generic User-Agent, nothing about the user is sent).
-- If a newer version exists, it shows one notification and the Updates card
-  offers **Get update** (opens the release page), **Skip this version**, and
-  **Check now**.
-- Drafts are ignored. Pre-releases are only offered with **Include test
-  builds** on. Links that don't point at this repository's releases are
-  ignored.
+- If a newer version exists and **Install updates automatically** is on
+  (the default), the background worker downloads the release's
+  `-windows-x64.exe` and its `.sha256` from this repository's release
+  assets, checks the hash, and swaps the exe in (the running one becomes
+  `rsoverlay.old.exe`, removed at the next start). No click. The card then
+  says "vX is installed: it starts next time RSOverlay starts" with
+  **Restart now**, and one notification says the same. RSOverlay never
+  restarts on its own.
+- A failed download, checksum or swap changes nothing, is shown quietly in
+  the card (no notification), and is retried at the next check.
+- With automatic installs off, it shows one notification and the card
+  offers **Install update**, **Release page**, **Skip this version** and
+  **Check now**. A skipped version is never installed automatically.
+- After the new version starts, it shows "Updated to vX" once and opens
+  its notes in the card.
+- Drafts are ignored. Pre-releases are offered with **Include test builds**
+  on, which defaults to the running build's channel: a build whose version
+  has a `-` suffix (`0.2.0-beta.7`) follows test builds, a stable build
+  doesn't. Links that don't point at this repository's releases are
+  ignored. Local `-dev` builds never check; Steam builds leave updates to
+  Steam.
+- Configs from before automatic installs (`[updates] rev` missing or 0)
+  are migrated once: checking on, automatic installs on, test builds =
+  the running build's channel; then `rev = 1` is saved and later choices
+  stick.
 
 ## Turning on the Steam upload (later)
 

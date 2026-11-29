@@ -100,7 +100,7 @@ Last reviewed: M77 (2026-11-26).
 | OSC device events (battery etc. → VRChat) | ✅ | M37, see [OSC.md](OSC.md) |
 | Discord Rich Presence | ✅ | M25 + built-in app, live toggle and sharing choices in Settings › Discord |
 | Localization | ❌ | English only for now. Translation tables exist for 9 languages (~40 keys) but the UI doesn't use them yet, so the language picker is hidden. Planned: route every string through the tables, then translations (ideally checked by native speakers), with the language picked automatically on first start from the language Windows is displayed in, not region or location (Settings can override) |
-| Updates | ✅ | M71: GitHub builds show an opt-in notice (never auto-install); Steam builds update through Steam |
+| Updates | ✅ | M71: GitHub builds install updates automatically in the background (applied at next start; can be turned off); Steam builds update through Steam |
 | Plugin applications | ❌ | WASM-only, see ROADMAP non-goals |
 | Analytics | ⛔ | no telemetry |
 

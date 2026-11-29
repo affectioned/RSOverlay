@@ -1,8 +1,9 @@
 //! Updates (non-Steam builds): asks GitHub Releases whether a newer
-//! RSOverlay exists and, only when the user clicks Install, downloads the
-//! new exe, checks its SHA-256 against the release's checksum file and
-//! swaps it in. Nothing happens automatically. Steam builds don't use
-//! this (Steam updates them).
+//! RSOverlay exists, downloads the new exe, checks its SHA-256 against
+//! the release's checksum file and swaps it in. With "Install updates
+//! automatically" on (the default) that happens in the background; the
+//! new version starts the next time RSOverlay starts (it never restarts
+//! itself). Steam builds don't use this (Steam updates them).
 //!
 //! Privacy: anonymous HTTPS GETs to github.com with a generic User-Agent.
 //! Nothing about the user or their machine is sent.
@@ -334,9 +335,14 @@ pub fn download_model(file: &str, sha256_hex: &str, max: usize, progress: &mut d
         "not a model file: {file}"
     );
     let body = http_get(MODEL_HOST, &format!("{MODEL_PATH}{file}"), max, progress)?;
-    let got: String = sha256(&body)?.iter().map(|b| format!("{b:02x}")).collect();
+    let got = self::sha256_hex(&body)?;
     anyhow::ensure!(got.eq_ignore_ascii_case(sha256_hex), "{file}: checksum mismatch (got {got})");
     Ok(body)
+}
+
+/// SHA-256 of `data` as lowercase hex (as in a `.sha256` file).
+pub fn sha256_hex(data: &[u8]) -> anyhow::Result<String> {
+    Ok(sha256(data)?.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(windows)]

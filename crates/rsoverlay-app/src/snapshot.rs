@@ -28,6 +28,11 @@ pub fn settings_cards(dir: &Path, config: &rsoverlay_core::Config) -> Result<()>
     // Show the GitHub build's Updates card as shipped, without a network check.
     dev.updates.supported = crate::UPDATE_CHECKS;
     dev.updates.offline = true;
+    // RSO_UPDATE_DEMO=available|downloading|installed|failed: render the
+    // card in that update state (docs and checks; never goes online).
+    if let Ok(state) = std::env::var("RSO_UPDATE_DEMO") {
+        dev.updates.demo(&state);
+    }
     let points = egui::vec2(SIZE.0 as f32, SIZE.1 as f32) / PPP;
     let mut time = 0.0;
     for index in 0.. {

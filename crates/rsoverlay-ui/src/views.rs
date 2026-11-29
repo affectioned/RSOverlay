@@ -1122,15 +1122,27 @@ impl DevView {
                 ..Default::default()
             });
         }
-        if let Some(r) = self.updates.tick() {
-            let kind = if r.prerelease { "Test build" } else { "Update" };
-            self.push_notification(Notification {
-                title: format!("{kind} available: RSOverlay {}", r.tag),
-                content: "Settings > Updates to get it (nothing installs by itself).".into(),
-                source_app: "RSOverlay".into(),
-                timeout: 8.0,
-                ..Default::default()
-            });
+        match self.updates.tick() {
+            Some(crate::updates::Announce::Available(r)) => {
+                let kind = if r.prerelease { "Test build" } else { "Update" };
+                self.push_notification(Notification {
+                    title: format!("{kind} available: RSOverlay {}", r.tag),
+                    content: "Settings > Updates to get it.".into(),
+                    source_app: "RSOverlay".into(),
+                    timeout: 8.0,
+                    ..Default::default()
+                });
+            }
+            Some(crate::updates::Announce::Installed(tag)) => {
+                self.push_notification(Notification {
+                    title: format!("RSOverlay {tag} is installed"),
+                    content: "It starts next time RSOverlay starts (Restart now in Settings > Updates).".into(),
+                    source_app: "RSOverlay".into(),
+                    timeout: 8.0,
+                    ..Default::default()
+                });
+            }
+            None => {}
         }
         let now = Instant::now();
         while matches!(self.toasts.front(), Some(t) if t.expires < now) {

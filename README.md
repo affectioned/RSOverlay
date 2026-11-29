@@ -31,11 +31,13 @@ with mock window contents. See [docs/store](docs/store/README.md).</sub>
    starts in VR; otherwise it opens the desktop settings window. From then
    on SteamVR starts RSOverlay by itself (toggle it in SteamVR › Settings ›
    Startup / Shutdown). (`v0.1.0-beta.1` still needs `rsoverlay.exe --vr`.)
-3. RSOverlay tells you when a new version is out (Settings › Updates) and
-   shows what's new. Nothing updates by itself: click **Install update** and
-   it downloads, checks and swaps in the new version, then restart when it
-   suits you (or grab the zip yourself). Testers can turn on **Include test
-   builds**.
+3. Updates are automatic: RSOverlay downloads a new version in the
+   background, checks it, and it starts the next time RSOverlay starts
+   (or click **Restart now** in Settings › Updates). It never restarts on
+   its own. A test build gets the next test build; a stable build gets
+   stable releases (**Include test builds** changes that). Prefer to
+   choose? Turn off **Install updates automatically** and click **Install
+   update** when it suits you.
 
 ## Why
 
@@ -198,9 +200,13 @@ with `libclang.dll`). Settings live in
 
 ## Privacy and security
 
-- No telemetry. The only things that go online: the update check and,
-  when you click Install, the download (anonymous requests to GitHub;
-  switch checking off in Settings › Updates), the one-time voice typing
+- No telemetry. The only things that go online: the update check (one
+  anonymous request to GitHub's release list at startup and every few
+  hours) and, when there's a new version, the download of the new exe from
+  this repository's GitHub releases (checked against its SHA-256, applied
+  the next time RSOverlay starts; turn off **Install updates
+  automatically** or **Check for updates automatically** in Settings ›
+  Updates; Steam builds leave updates to Steam), the one-time voice typing
   model download from Hugging Face (checked against its SHA-256; your voice
   never leaves your PC), and Discord Rich Presence if you turn it on
 - Updates are verified against the release's SHA-256 checksum before

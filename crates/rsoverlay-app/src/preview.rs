@@ -213,7 +213,8 @@ pub fn seed_dev_view(
     dev.discord_presence = cfg.appearance.discord_presence;
     dev.steamvr_icons = cfg.appearance.steamvr_icons;
     dev.discord = cfg.discord.clone();
-    dev.updates.prefs = cfg.updates.clone();
+    // Older configs get the plug & play update defaults once.
+    dev.updates.prefs = cfg.updates.migrated(rsoverlay_core::update::CURRENT);
     dev.gamepad = cfg.gamepad.clone();
     if test.show_keyboard {
         dev.show_keyboard = true;
@@ -1584,6 +1585,25 @@ mod config_roundtrip_tests {
         removed.vr.wrist_buttons = 63;
         seed_dev_view(&mut dev, &removed, &TestHooks::default());
         assert_eq!(dev.wrist_buttons, 63);
+    }
+
+    /// Updates rev 1: an old config (test builds off, no auto install)
+    /// gets checking, automatic installs and the build's channel once,
+    /// and the revision is saved so a later choice sticks.
+    #[test]
+    fn old_update_settings_are_migrated_once_and_saved() {
+        let cfg: rsoverlay_core::Config = toml::from_str("[updates]\ncheck = false\nprereleases = false\n").unwrap();
+        let mut dev = rsoverlay_ui::views::DevView::default();
+        seed_dev_view(&mut dev, &cfg, &TestHooks::default());
+        let saved = config_from_dev_view(&dev, &cfg);
+        assert!(saved.updates.check && saved.updates.auto_install);
+        assert_eq!(saved.updates.prereleases, rsoverlay_core::update::CURRENT.contains('-'));
+        assert_eq!(saved.updates.rev, rsoverlay_core::config::UPDATES_REV);
+        let mut chosen = saved.clone();
+        chosen.updates.auto_install = false;
+        chosen.updates.prereleases = !saved.updates.prereleases;
+        seed_dev_view(&mut dev, &chosen, &TestHooks::default());
+        assert_eq!(config_from_dev_view(&dev, &chosen).updates, chosen.updates);
     }
 
     #[test]

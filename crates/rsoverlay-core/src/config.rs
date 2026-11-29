@@ -269,24 +269,65 @@ impl Default for GamepadCfg {
     }
 }
 
-/// Update notifier. Only ever *tells* you about a new version.
+/// Updates (GitHub builds; Steam updates itself). Plug & play: checks
+/// and installs new versions in the background; a new version starts the
+/// next time RSOverlay starts (never mid-session on its own).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdatesCfg {
     /// Ask GitHub for new versions at startup and every few hours.
     pub check: bool,
-    /// Also offer test (pre-release) builds.
+    /// Download, verify and install a found version without a click
+    /// (it takes effect at the next start).
+    pub auto_install: bool,
+    /// Also offer test (pre-release) builds. Defaults to the channel of
+    /// the running build (a test build follows test builds).
     pub prereleases: bool,
     /// A version the user chose to skip (its tag).
     pub skipped: String,
     /// The version that ran last; a different one now means "just
     /// updated" (shows what's new once).
     pub last_version: String,
+    /// Revision of the update defaults this config was migrated to.
+    /// Missing from a saved file = 0 (an old config), not the default.
+    /// Rev 1: automatic installs on, checking on, test builds follow
+    /// the running build's channel; applied once.
+    #[serde(default)]
+    pub rev: u8,
+}
+
+/// Current [`UpdatesCfg::rev`].
+pub const UPDATES_REV: u8 = 1;
+
+/// A pre-release build ("0.2.0-beta.7") follows test builds by default.
+pub fn is_prerelease_version(version: &str) -> bool {
+    version.contains('-')
+}
+
+impl UpdatesCfg {
+    /// Defaults for a build of version `current`.
+    pub fn defaults_for(current: &str) -> Self {
+        Self { check: true, auto_install: true, prereleases: is_prerelease_version(current), skipped: String::new(), last_version: String::new(), rev: UPDATES_REV }
+    }
+
+    /// One-time upgrade of an older config to the current update
+    /// defaults (for a build of version `current`). Only touches configs
+    /// below [`UPDATES_REV`], so later choices stick.
+    pub fn migrated(&self, current: &str) -> Self {
+        let mut out = self.clone();
+        if out.rev < 1 {
+            out.check = true;
+            out.auto_install = true;
+            out.prereleases = is_prerelease_version(current);
+        }
+        out.rev = out.rev.max(UPDATES_REV);
+        out
+    }
 }
 
 impl Default for UpdatesCfg {
     fn default() -> Self {
-        Self { check: true, prereleases: false, skipped: String::new(), last_version: String::new() }
+        Self::defaults_for(crate::update::CURRENT)
     }
 }
 
@@ -649,5 +690,50 @@ mod wrist_rev_tests {
         let old: super::VrCfg = toml::from_str("wrist_buttons = 127").unwrap();
         assert_eq!(old.wrist_actions_rev, 0);
         assert_eq!(super::VrCfg::default().wrist_actions_rev, 3);
+    }
+}
+
+#[cfg(test)]
+mod updates_rev_tests {
+    use super::{UpdatesCfg, UPDATES_REV};
+
+    #[test]
+    fn old_beta_config_is_migrated_once_and_later_choices_stick() {
+        // An old config: test builds off (the bug that hid new betas
+        // from beta testers), no auto_install, no revision.
+        let old: super::Config = toml::from_str("[updates]\ncheck = false\nprereleases = false\nskipped = \"v0.2.0-beta.3\"\n").unwrap();
+        assert_eq!(old.updates.rev, 0);
+        let m = old.updates.migrated("0.2.0-beta.7");
+        assert!(m.check && m.auto_install && m.prereleases);
+        assert_eq!(m.rev, UPDATES_REV);
+        assert_eq!(m.skipped, "v0.2.0-beta.3", "skip choice kept");
+        // A stable build's old config: stable channel.
+        assert!(!old.updates.migrated("0.2.0").prereleases);
+        // The user turns things off afterwards: stays off through a
+        // save / load / migrate round.
+        let mut chosen = m.clone();
+        chosen.auto_install = false;
+        chosen.prereleases = false;
+        chosen.check = false;
+        let text = toml::to_string_pretty(&super::Config { updates: chosen.clone(), ..Default::default() }).unwrap();
+        let back: super::Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.updates.migrated("0.2.0-beta.8"), chosen);
+    }
+
+    #[test]
+    fn fresh_configs_get_the_same_defaults() {
+        let fresh: super::Config = toml::from_str("").unwrap();
+        assert_eq!(fresh.updates, UpdatesCfg::default());
+        assert_eq!(fresh.updates.rev, UPDATES_REV);
+        assert!(fresh.updates.check && fresh.updates.auto_install);
+        assert_eq!(fresh.updates.migrated(crate::update::CURRENT), fresh.updates, "nothing left to migrate");
+    }
+
+    #[test]
+    fn test_builds_default_follows_the_running_channel() {
+        assert!(UpdatesCfg::defaults_for("0.2.0-beta.7").prereleases);
+        assert!(UpdatesCfg::defaults_for("0.2.0-rc.1").prereleases);
+        assert!(!UpdatesCfg::defaults_for("0.2.0").prereleases);
+        assert_eq!(UpdatesCfg::default().prereleases, crate::update::CURRENT.contains('-'));
     }
 }
