@@ -40,8 +40,32 @@ pub const COMMIT: Option<&str> = option_env!("RSO_COMMIT");
 /// workflow so "What's new" works offline after an update.
 pub const NOTES: Option<&str> = option_env!("RSO_NOTES");
 
-/// Downloads must come from this repository's release assets.
-pub const DOWNLOAD_PREFIX: &str = "https://github.com/affectioned/RSOverlay/releases/download/";
+
+/// Owners whose release pages and downloads are trusted: the original
+/// account, and the rsvr-apps organization the repository moves to.
+/// The check still asks the old address: GitHub redirects it after the
+/// move, and the releases it returns then live under rsvr-apps.
+pub const OWNERS: [&str; 2] = ["affectioned", "rsvr-apps"];
+
+fn repo_name() -> &'static str {
+    REPO.rsplit('/').next().unwrap_or(REPO)
+}
+
+/// This repository's releases list or one of its release pages, under
+/// either owner.
+pub fn is_release_page(u: &str) -> bool {
+    OWNERS.iter().any(|o| {
+        let base = format!("https://github.com/{o}/{}/releases", repo_name());
+        u == base || u.starts_with(&format!("{base}/"))
+    })
+}
+
+/// A release download of this repository, under either owner.
+pub fn is_download(u: &str) -> bool {
+    OWNERS
+        .iter()
+        .any(|o| u.starts_with(&format!("https://github.com/{o}/{}/releases/download/", repo_name())))
+}
 
 /// "RSOverlay 0.1.0-beta.3 (d8843e6)" — what to quote in a bug report.
 pub fn version_line() -> String {
@@ -62,7 +86,7 @@ pub fn new_issue_url() -> String {
 pub struct Release {
     /// Tag as published, e.g. "v0.2.0" or "v0.2.0-beta.1".
     pub tag: String,
-    /// Release page (always under [`RELEASES_URL`]).
+    /// Release page (always passes [`is_release_page`]).
     pub url: String,
     /// A tester (pre-release) build.
     pub prerelease: bool,
@@ -136,7 +160,7 @@ impl Ord for Version {
 
 /// From a GitHub `/releases` response (JSON array), the newest release
 /// above `current`. Drafts are skipped; pre-releases only when
-/// `prereleases` is on. Links outside [`RELEASES_URL`] are rejected.
+/// `prereleases` is on. Links that fail [`is_release_page`] are rejected.
 pub fn newest_from_json(json: &str, current: &str, prereleases: bool) -> Option<Release> {
     #[derive(serde::Deserialize)]
     struct Asset {
@@ -160,7 +184,7 @@ pub fn newest_from_json(json: &str, current: &str, prereleases: bool) -> Option<
     let current = Version::parse(current)?;
     list.into_iter()
         .filter(|r| !r.draft && (prereleases || !r.prerelease))
-        .filter(|r| r.html_url.starts_with(&format!("{RELEASES_URL}/")))
+        .filter(|r| is_release_page(&r.html_url))
         .filter_map(|r| Version::parse(&r.tag_name).map(|v| (v, r)))
         .filter(|(v, _)| *v > current)
         .max_by(|a, b| a.0.cmp(&b.0))
@@ -168,7 +192,7 @@ pub fn newest_from_json(json: &str, current: &str, prereleases: bool) -> Option<
             let asset = |suffix: &str| {
                 r.assets
                     .iter()
-                    .find(|a| a.name.ends_with(suffix) && a.browser_download_url.starts_with(DOWNLOAD_PREFIX))
+                    .find(|a| a.name.ends_with(suffix) && is_download(&a.browser_download_url))
                     .map(|a| a.browser_download_url.clone())
             };
             let (exe_url, sha_url) = (asset("-windows-x64.exe"), asset("-windows-x64.exe.sha256"));
@@ -212,7 +236,7 @@ pub fn download_via(r: &Release, get: &mut Transport<'_>, progress: &mut dyn FnM
         anyhow::bail!("this release has no in-app download");
     };
     for u in [exe_url, sha_url] {
-        anyhow::ensure!(u.starts_with(DOWNLOAD_PREFIX), "refusing to download from {u}");
+        anyhow::ensure!(is_download(u), "refusing to download from {u}");
     }
     let sha_text = String::from_utf8(get(sha_url, 4096, &mut |_, _| {})?)?;
     let want = parse_sha256(&sha_text).ok_or_else(|| anyhow::anyhow!("checksum file unreadable"))?;
@@ -318,7 +342,7 @@ pub fn wait_for_previous(pid: u32) {
 
 /// GET a full https:// URL (only this repo's release downloads).
 fn get_url(url: &str, max: usize, progress: &mut dyn FnMut(u64, Option<u64>)) -> anyhow::Result<Vec<u8>> {
-    anyhow::ensure!(url.starts_with(DOWNLOAD_PREFIX), "refusing to download from {url}");
+    anyhow::ensure!(is_download(url), "refusing to download from {url}");
     let path = &url["https://github.com".len()..];
     http_get("github.com", path, max, progress)
 }
@@ -363,7 +387,7 @@ fn sha256(_data: &[u8]) -> anyhow::Result<[u8; 32]> {
 /// Open a release page in the default browser. Refuses anything that
 /// isn't one of RSOverlay's GitHub release pages.
 pub fn open_release_page(url: &str) -> bool {
-    if !url.starts_with(&format!("{RELEASES_URL}/")) && url != RELEASES_URL {
+    if !is_release_page(url) {
         return false;
     }
     open_url(url)
@@ -487,6 +511,20 @@ fn http_get(_host: &str, _path: &str, _max: usize, _progress: &mut dyn FnMut(u64
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn both_owners_are_trusted_and_nobody_else() {
+        let name = repo_name();
+        for o in ["affectioned", "rsvr-apps"] {
+            assert!(is_release_page(&format!("https://github.com/{o}/{name}/releases/tag/v1.0.0")));
+            assert!(is_release_page(&format!("https://github.com/{o}/{name}/releases")));
+            assert!(is_download(&format!("https://github.com/{o}/{name}/releases/download/v1.0.0/x.exe")));
+        }
+        assert!(!is_release_page(&format!("https://github.com/evil/{name}/releases/tag/v1.0.0")));
+        assert!(!is_release_page(&format!("https://github.com/rsvr-apps/{name}Evil/releases/tag/v1")));
+        assert!(!is_download(&format!("https://github.com/evil/{name}/releases/download/v1/x.exe")));
+        assert!(!is_download("https://evil.example/x.exe"));
+    }
     use super::*;
 
     fn v(s: &str) -> Version {
