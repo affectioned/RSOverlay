@@ -32,6 +32,7 @@ pub mod widgets;
 pub mod vrkeyboard;
 pub mod window_panel;
 pub mod wrist;
+pub mod xso_import;
 
 pub struct EguiPanel {
     pub ctx: egui::Context,

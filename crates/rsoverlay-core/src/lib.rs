@@ -7,6 +7,7 @@ pub mod perf;
 pub mod runtime;
 pub mod steamvr;
 pub mod update;
+pub mod xso_import;
 
 pub use config::{Appearance, Config, Macro, Macros, Notify, Placement, PlacementAnchor, Preview, Render};
 pub use panel::{Anchor, Panel, PanelId, PanelKind};

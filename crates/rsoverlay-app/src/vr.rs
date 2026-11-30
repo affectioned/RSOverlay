@@ -832,6 +832,8 @@ mod imp {
         for (name, body) in MANIFEST {
             std::fs::write(dir.join(name), body)?;
         }
+        // Bindings imported from XSOverlay replace the defaults of their controller type.
+        rsoverlay_core::xso_import::install_imported(dir);
         Ok(dir.join("actions.json"))
     }
 
@@ -867,6 +869,7 @@ mod imp {
         let mut dev_view = DevView::default();
         crate::preview::seed_dev_view(&mut dev_view, &config, &crate::preview::TestHooks::default());
         dev_view.updates.supported = crate::UPDATE_CHECKS;
+        crate::preview::xso_startup(&mut dev_view);
         info!("elevated: {}", dev_view.elevated);
         dev_view.dock_layout = true;
         // VR mode persists like the desktop modes: edits in the headset
@@ -3071,6 +3074,7 @@ mod imp {
                     _ => warn!("SteamVR didn't open the bindings screen"),
                 }
             }
+            crate::preview::handle_xso_import(&mut dev_view, &config_base, &mut persister, &config_path);
             if let Some(cfg) = persister.poll_external_change() {
                 crate::preview::seed_dev_view(&mut dev_view, &cfg, &crate::preview::TestHooks::default());
             }

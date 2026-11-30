@@ -17,4 +17,4 @@ parking_lot.workspace = true
 glam.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows.workspace = true
+windows = { workspace = true, features = ["Win32_System_Registry"] }

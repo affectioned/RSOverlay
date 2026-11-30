@@ -33,6 +33,11 @@ pub fn settings_cards(dir: &Path, config: &rsoverlay_core::Config) -> Result<()>
     if let Ok(state) = std::env::var("RSO_UPDATE_DEMO") {
         dev.updates.demo(&state);
     }
+    // RSO_XSO_DEMO=found|done: render the Import card in that state (never
+    // looks at this PC's XSOverlay files).
+    if let Ok(state) = std::env::var("RSO_XSO_DEMO") {
+        dev.xso.demo(&state);
+    }
     let points = egui::vec2(SIZE.0 as f32, SIZE.1 as f32) / PPP;
     let mut time = 0.0;
     for index in 0.. {

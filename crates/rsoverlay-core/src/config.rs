@@ -25,6 +25,8 @@ pub struct Config {
     pub updates: UpdatesCfg,
     /// Gamepad (XInput) shortcuts.
     pub gamepad: GamepadCfg,
+    /// Imports from other overlay apps (Settings › Import).
+    pub imports: ImportsCfg,
     /// Virtual StreamDeck buttons. Serialized as `[[macros]]` tables.
     /// Must stay the last field: TOML arrays of tables have to follow
     /// every plain table in the document.
@@ -277,6 +279,15 @@ impl Default for NotificationsCfg {
             muted_apps: Vec::new(),
         }
     }
+}
+
+/// Settings › Import: what was already offered.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImportsCfg {
+    /// XSOverlay's files were found and the import offered once (a
+    /// notification); never offered again on its own.
+    pub xso_offered: bool,
 }
 
 /// Gamepad shortcuts: XInput button chords (bit masks, 0 = unset).

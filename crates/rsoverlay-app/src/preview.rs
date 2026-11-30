@@ -217,6 +217,7 @@ pub fn seed_dev_view(
     // Older configs get the plug & play update defaults once.
     dev.updates.prefs = cfg.updates.migrated(rsoverlay_core::update::CURRENT);
     dev.gamepad = cfg.gamepad.clone();
+    dev.xso.offered = cfg.imports.xso_offered;
     if test.show_keyboard {
         dev.show_keyboard = true;
     }
@@ -403,6 +404,7 @@ pub fn config_from_dev_view(
     out.discord = dev.discord.clone();
     out.updates = dev.updates.prefs.clone();
     out.gamepad = dev.gamepad.clone();
+    out.imports.xso_offered = dev.xso.offered;
     let [n, w, e, b] = dev.notif.sounds.clone();
     out.notifications = rsoverlay_core::config::NotificationsCfg {
         size_m: dev.notif.size_m,
@@ -454,6 +456,71 @@ pub fn config_from_dev_view(
         end_hour: dev.night_light.end_hour,
     };
     out
+}
+
+/// Look for XSOverlay's files and set the Import card to match.
+pub fn xso_detect(dev: &mut rsoverlay_ui::views::DevView) -> bool {
+    use rsoverlay_core::xso_import::{read_source, Dirs};
+    use rsoverlay_ui::xso_import::State;
+    let src = read_source(&Dirs::detect());
+    dev.xso.state = if src.is_empty() { State::NotFound } else { State::Found { summary: src.summary() } };
+    !src.is_empty()
+}
+
+/// At startup: find XSOverlay's files and, the first time they're found,
+/// say so once (a notification pointing at Settings › Import). Never
+/// imports by itself.
+pub fn xso_startup(dev: &mut rsoverlay_ui::views::DevView) {
+    if xso_detect(dev) && !dev.xso.offered {
+        dev.xso.offered = true;
+        info!("XSOverlay found; import offered in Settings");
+        dev.push_notification(rsoverlay_notify::Notification {
+            title: "XSOverlay found on this PC".into(),
+            content: "Bring your settings and controller bindings over: Settings > Import from XSOverlay.".into(),
+            source_app: "RSOverlay".into(),
+            timeout: 10.0,
+            ..Default::default()
+        });
+    }
+}
+
+/// Carry out what the Import card asked for. Both shells call this once a
+/// frame. An import saves the current settings first (the backup), applies
+/// the result to the running UI, and writes the bindings next to the
+/// action manifest; SteamVR reads those on its next start.
+pub fn handle_xso_import(dev: &mut rsoverlay_ui::views::DevView, base: &rsoverlay_core::Config, persister: &mut ConfigPersister, config_path: &std::path::Path) {
+    use rsoverlay_core::xso_import::{forget_imported_bindings, read_source, run_import, Dirs, Targets};
+    use rsoverlay_ui::xso_import::{Request, State};
+    let Some(req) = dev.xso.take_request() else { return };
+    let steamvr_dir = config_path.with_file_name("steamvr");
+    match req {
+        Request::Recheck => {
+            xso_detect(dev);
+        }
+        Request::ForgetBindings => {
+            forget_imported_bindings(&steamvr_dir);
+            if let State::Done(r) = &mut dev.xso.state {
+                r.bindings.clear();
+                r.notes.push("Imported bindings removed: RSOverlay's own are back the next time it starts in VR (then restart SteamVR).".into());
+            }
+        }
+        Request::Import => {
+            let source = read_source(&Dirs::detect());
+            if source.is_empty() {
+                dev.xso.state = State::Failed("XSOverlay's files aren't there any more".into());
+                return;
+            }
+            let mut cfg = config_from_dev_view(dev, base);
+            // What's on disk now is what the backup keeps.
+            persister.tick(&cfg);
+            persister.flush();
+            let targets = Targets { config_path: config_path.to_path_buf(), steamvr_dir, backgrounds_dir: config_path.with_file_name("backgrounds") };
+            let report = run_import(&source, &mut cfg, &targets);
+            info!("imported from XSOverlay: {} settings, {} binding sets", report.settings.len(), report.bindings.len());
+            seed_dev_view(dev, &cfg, &TestHooks::default());
+            dev.xso.state = State::Done(report);
+        }
+    }
 }
 
 fn parse_lang(tag: &str) -> rsoverlay_ui::i18n::Lang {
@@ -842,6 +909,7 @@ pub fn run(
     let mut dev_view = DevView::default();
     seed_dev_view(&mut dev_view, &app_config, &test);
     dev_view.updates.supported = crate::UPDATE_CHECKS;
+    xso_startup(&mut dev_view);
     // Show saved VR layouts (read-only here; saving/loading happens in VR).
     dev_view.layouts = rsoverlay_core::layouts::Layouts::load(&rsoverlay_core::layouts::Layouts::path());
     let mut persister = ConfigPersister::new(config_path.clone(), app_config.clone());
@@ -1195,6 +1263,8 @@ pub fn run(
                                 warn!("elevated relaunch cancelled or failed");
                             }
                         }
+
+                        handle_xso_import(&mut dev_view, &config_base, &mut persister, &config_path);
 
                         // Pick up external edits (user opened
                         // config.toml in a text editor and saved).
@@ -1550,6 +1620,7 @@ mod config_roundtrip_tests {
             muted_apps: vec!["VRCX".into()],
         };
         c.gamepad = rsoverlay_core::config::GamepadCfg { enabled: true, dashboard: 0x0030, recenter: 0, keyboard: 0x1000 };
+        c.imports.xso_offered = true;
         c.macros = Macros(vec![Macro { label: "Mute".into(), keys: "ctrl+m".into() }]);
         c
     }
@@ -1607,6 +1678,54 @@ mod config_roundtrip_tests {
         chosen.updates.prereleases = !saved.updates.prereleases;
         seed_dev_view(&mut dev, &chosen, &TestHooks::default());
         assert_eq!(config_from_dev_view(&dev, &chosen).updates, chosen.updates);
+    }
+
+    /// What an XSOverlay import puts in the config reaches the running UI
+    /// (live) and comes back out of it unchanged, so it is what gets saved.
+    #[test]
+    fn imported_settings_apply_live_and_are_saved() {
+        let json = r#"{"DominantHand": 1, "KeyboardOpacity": 0.6, "KeyboardTypingSounds": true, "DoubleClickDelay": 0.45,
+            "AutomaticMouseControl": false, "HapticsStrength": 0.5, "PointerScale": 1.5, "ScrollSpeed": 0.75, "OverlayClipAngle": 45,
+            "HideWristOverlay": true, "WristOpacity": 0.9, "ContinentalTimeFormat": true, "LowBatteryWarningPercent": 30,
+            "AccentColor": {"r": 1.0, "g": 0.5, "b": 0.0}, "NightLight": true, "NightLightSchedule": true, "NightLightIntensity": 0.4,
+            "NightLightStartHour": 9, "NightLightStartAMPM": true, "NightLightEndHour": 7, "NightLightEndAMPM": false,
+            "NotificationOffsets": {"x": 0, "y": -0.2, "z": 0.8}, "ForceHigherQualityOverlays": true}"#;
+        let base = rsoverlay_core::Config::default();
+        let mut imported = base.clone();
+        rsoverlay_core::xso_import::import_settings(json, &mut imported, None, &mut Default::default());
+        assert_ne!(imported, base);
+        let mut dev = DevView::default();
+        seed_dev_view(&mut dev, &imported, &TestHooks::default());
+        assert!(dev.vr_left_handed && dev.vr_hide_wrist);
+        assert_eq!(dev.scroll_speed, 1.5);
+        let saved = config_from_dev_view(&dev, &base);
+        assert_eq!(saved.vr.left_handed, imported.vr.left_handed);
+        assert_eq!(saved.vr.keyboard_opacity, 0.6);
+        assert_eq!(saved.vr.haptics, 0.5);
+        assert_eq!(saved.vr.pointer_size, 1.5);
+        assert_eq!(saved.vr.scroll_speed, 1.5);
+        assert_eq!(saved.vr.clip_angle, 45.0);
+        assert_eq!(saved.vr.double_click_s, 0.45);
+        assert!(!saved.vr.mouse_follows_laser && saved.vr.typing_sounds && saved.vr.hide_wrist);
+        assert_eq!(saved.vr.render_scale, 1.5);
+        assert_eq!(saved.appearance.accent_hex, "#FF8000");
+        assert_eq!(saved.appearance.clock_format, "24h");
+        assert_eq!(saved.appearance.battery_warn_pct, 30);
+        assert_eq!((saved.night_light.mode.as_str(), saved.night_light.start_hour, saved.night_light.end_hour), ("scheduled", 21, 7));
+        assert_eq!((saved.notifications.offset_y, saved.notifications.distance_m), (-0.2, 0.8));
+    }
+
+    #[test]
+    fn xso_offer_is_remembered_across_saves() {
+        let mut dev = DevView::default();
+        seed_dev_view(&mut dev, &rsoverlay_core::Config::default(), &TestHooks::default());
+        assert!(!dev.xso.offered);
+        dev.xso.offered = true;
+        let saved = config_from_dev_view(&dev, &rsoverlay_core::Config::default());
+        assert!(saved.imports.xso_offered);
+        let mut again = DevView::default();
+        seed_dev_view(&mut again, &saved, &TestHooks::default());
+        assert!(again.xso.offered);
     }
 
     #[test]

@@ -126,6 +126,11 @@ frame time live, so you can check the claim yourself.
 **SteamVR integration**
 - SteamVR Input with default bindings for Index, Touch, Vive and WMR,
   all rebindable in SteamVR
+- Switching from XSOverlay? Settings › Import from XSOverlay brings over your
+  settings (laser hand, keyboard, pointer, wrist, notifications, night light,
+  accent) and the controller bindings you picked in SteamVR, after one
+  click and a backup. It only reads XSOverlay's files; it is offered once
+  when they are found and can be run again any time
 - Registers itself as a SteamVR overlay app: starts with SteamVR (toggle in
   SteamVR › Startup) and exits with it
 
@@ -220,6 +225,9 @@ PC without Vulkan still runs and voice typing uses the CPU. Settings live in
 - Updates are verified against the release's SHA-256 checksum before
   they're installed
 - The notification API binds `127.0.0.1` only
+- Import from XSOverlay only reads XSOverlay's settings file and the
+  SteamVR binding files you chose for it, and never modifies them or
+  SteamVR's own files
 - No clipboard history or capture: Copy / Paste only send the keystrokes
 - `unsafe` only at FFI boundaries; OpenVR vtable slots are pinned by
   compile-time asserts against the official headers

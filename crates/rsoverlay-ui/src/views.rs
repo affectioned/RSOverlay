@@ -356,6 +356,8 @@ pub struct DevView {
     /// Update notifier (Settings > Updates). The app enables it on
     /// GitHub builds; Steam builds and tests leave it off.
     pub updates: crate::updates::Updates,
+    /// Settings › Import from XSOverlay.
+    pub xso: crate::xso_import::XsoImport,
     /// SteamVR frame stats (VR shell only; `None` on the desktop).
     pub vr_perf: Option<rsoverlay_core::perf::VrPerf>,
     /// Battery card: device icons from the user's SteamVR install.
@@ -523,6 +525,7 @@ impl Default for DevView {
             discord_presence: true,
             vr_perf: None,
             updates: Default::default(),
+            xso: Default::default(),
             focus_mode: false,
             windows_up: false,
             kb_hidden_with_windows: false,
@@ -1042,23 +1045,27 @@ impl DevView {
                         Some("updates")
                     }
                     13 => {
+                        self.xso.card(ui, accent);
+                        Some("import")
+                    }
+                    14 => {
                         discord_card(ui, &mut self.discord_presence, &mut self.discord, accent);
                         Some("discord")
                     }
-                    14 => {
+                    15 => {
                         let snap = self.system.snapshot();
                         performance_card(ui, snap.as_ref(), self.frame_ms, &self.frame_ms_hist, self.last_fps, self.notifications_received, accent);
                         Some("stats")
                     }
-                    15 => {
+                    16 => {
                         placement_card(ui, &mut self.placement, accent);
                         Some("placement")
                     }
-                    16 => {
+                    17 => {
                         let _ = admin_card(ui, &mut self.run_as_admin, self.elevated, accent);
                         Some("administrator")
                     }
-                    17 => {
+                    18 => {
                         let _ = reset_card(ui, &mut self.reset_armed_at);
                         Some("reset")
                     }
@@ -1512,6 +1519,8 @@ impl DevView {
                     gamepad_card(r, &mut self.gamepad, self.gamepad_held, &mut self.gamepad_capture, accent);
                     r.add_space(theme::GUTTER);
                     self.updates.card(r, accent);
+                    r.add_space(theme::GUTTER);
+                    self.xso.card(r, accent);
                     r.add_space(theme::GUTTER);
                     discord_card(r, &mut self.discord_presence, &mut self.discord, accent);
                     r.add_space(theme::GUTTER);

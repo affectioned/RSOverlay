@@ -40,7 +40,7 @@ use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
-#[command(name = "rsoverlay", version, about = "Open-source SteamVR overlay")]
+#[command(name = "rsoverlay", version = rsoverlay_core::update::CURRENT, about = "Open-source SteamVR overlay")]
 struct Args {
     /// Desktop window (no headset needed). Without any mode flag,
     /// RSOverlay picks VR when SteamVR and a headset are available.

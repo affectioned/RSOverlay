@@ -75,6 +75,7 @@ fn static_entries() -> Vec<Entry> {
         card("Pointer size", "Settings › Accessibility", "cursor laser dot beam size big", Settings, "Accessibility"),
         card("Gamepad shortcuts", "Settings › Gamepad", "gamepad xbox controller xinput sim flight racing joystick shortcut", Settings, "Gamepad"),
         card("Updates", "Settings > Updates", "update new version release download upgrade install automatic auto restart beta test build", Settings, "Updates"),
+        card("Import from XSOverlay", "Settings › Import from XSOverlay", "xsoverlay xso import migrate switch bindings binds controller buttons rebind bring over settings", Settings, "Import from XSOverlay"),
         card("Placement", "Settings", "position offset size curve curvature opacity anchor", Settings, "Placement"),
         card("RSOverlay performance", "Settings › RSOverlay performance", "overlay fps frame time own footprint memory light fast", Settings, "RSOverlay performance"),
         card("Volume mixer", "Audio", "sound mute master app volume", Audio, "Volume"),
@@ -177,7 +178,7 @@ mod tests {
         for e in static_entries() {
             if let Target::Card(_, cap) = e.target {
                 assert!(
-                    ["Appearance", "Night light", "VR", "VR panels", "Keyboard", "Gamepad", "Updates", "Pointer", "Window input", "Wrist look", "Wrist toolbar", "Accessibility", "Administrator", "Reset", "Placement", "RSOverlay performance",
+                    ["Appearance", "Night light", "VR", "VR panels", "Keyboard", "Gamepad", "Updates", "Import from XSOverlay", "Pointer", "Window input", "Wrist look", "Wrist toolbar", "Accessibility", "Administrator", "Reset", "Placement", "RSOverlay performance",
                         "Volume", "Now playing", "VRChat chatbox", "Macros", "Notifications", "Battery", "PC performance"]
                         .contains(&cap),
                     "{cap}"

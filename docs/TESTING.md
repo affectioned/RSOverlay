@@ -19,6 +19,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 | **Updater** | `crates/rsoverlay-core/src/update.rs` (`sandbox`), `crates/rsoverlay-ui/src/updates.rs` | Fake release server (transport), throwaway exe in a temp folder: verified download with progress, tampered / wrong files, off-site URLs, locked-exe rollback, restart waiting for the old process, and the UI's install states. `updates::auto_install`: a found release is downloaded, verified and swapped in with no click; automatic installs off only offers it; a failed checksum installs nothing and is retried at the next check. The card test clicks **Restart now** in a real egui frame. |
 | **Update settings migration** | `rsoverlay-core` `config::updates_rev_tests`, `rsoverlay-app` `preview::…::old_update_settings_are_migrated_once_and_saved` | Old configs (test builds off, no `rev`) get checking, automatic installs and the build's channel once; `rev` is saved and later choices stick; test builds default by channel. |
 | **Updater, live** | `update::live` (ignored) | Real GitHub API and a real release-asset download through the CDN redirect. |
+| **Import from XSOverlay** | `crates/rsoverlay-core/src/xso_import.rs` (tests), `rsoverlay-ui` `xso_import::tests`, `rsoverlay-app` `preview::config_roundtrip_tests` | Synthesised XSOverlay files in a temp "Steam" (settings JSON, `steamvr.vrsettings` with workshop and `file:///` choices, binding JSON): expected RSOverlay config, translated bindings (valid against RSOverlay's `actions.json`), backup, install into the manifest, unknown / mistyped fields ignored, nothing found = nothing offered, XSOverlay's files untouched. The card is driven by real egui clicks (Import / Not now / Import again / Use RSOverlay's own bindings); an import applied to the running UI comes back out as the saved config. `real_machine` (ignored) reads this PC's real files, read-only, and prints what an import would do. Render the card: `RSO_XSO_DEMO=found\|done --settings-cards DIR`. SteamVR picking the files up needs a SteamVR restart: only a headset session shows it in its binding screen. |
 | **Gamepad** | `crates/rsoverlay-input/src/gamepad.rs` | Scripted fake pads: combining, 2 s rescans, hot-plug, one-shot chords. |
 | **Touch input** | `crates/rsoverlay-input/src/touch.rs` (`harness`, ignored) | Injects real touches into a small topmost test window of our own and checks the pointer messages it receives. Only injects after confirming that window is under the point, so nothing else on the desktop is touched. Needs an interactive desktop. |
 | **Window program names** | `crates/rsoverlay-capture/src/window.rs` (ignored) | Lists the real open windows with their program. |
@@ -55,5 +56,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 - **Block game input while pointing**: depends on SteamVR's own
   laser-mouse mode (`MakeOverlaysInteractiveIfVisible`), which only the
   real compositor implements.
+- **Imported bindings in SteamVR**: that SteamVR lists the imported
+  bindings as the current ones for RSOverlay after a restart (the files are
+  validated against our action manifest, but only SteamVR reads them for real).
 - **How things feel**: comfort of grab smoothing, text sharpness at a
   given resolution on a specific headset.
