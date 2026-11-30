@@ -155,7 +155,7 @@ impl DevHarness {
                 // The mouse plays the laser: hover = aim, left button = trigger.
                 let (pos, down, t) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_down(), i.time));
                 let hands = [(Hand::Right, pos, if down { 1.0 } else { 0.0 })];
-                if let Some(text) = self.dictation.update(dev.kb_prefs.voice_model, None) {
+                if let Some(text) = self.dictation.update(dev.kb_prefs.voice_model, dev.kb_prefs.voice_compute, None) {
                     if keyboard.vrchat {
                         keyboard.append_vrc(&text);
                     } else {
@@ -169,7 +169,7 @@ impl DevHarness {
                 }
                 let kf = keyboard.frame(ctx, &hands, t, dev.accent, true);
                 if kf.mic {
-                    let prefs = crate::dictation::VoicePrefs { model: dev.kb_prefs.voice_model, mic: &dev.kb_prefs.mic, mute_vrchat: false };
+                    let prefs = crate::dictation::VoicePrefs { model: dev.kb_prefs.voice_model, compute: dev.kb_prefs.voice_compute, mic: &dev.kb_prefs.mic, mute_vrchat: false };
                     self.dictation.toggle(&prefs, None);
                 }
                 for e in kf.text {

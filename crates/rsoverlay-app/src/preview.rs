@@ -155,6 +155,7 @@ pub fn seed_dev_view(
     dev.kb_prefs.volume = cfg.vr.typing_volume.clamp(0.0, 1.0);
     dev.kb_prefs.pack = cfg.vr.sound_pack.clone();
     dev.kb_prefs.voice_model = cfg.vr.voice_model;
+    dev.kb_prefs.voice_compute = cfg.vr.voice_compute;
     dev.kb_prefs.mic = cfg.vr.voice_mic.clone();
     dev.kb_prefs.mute_vrchat = cfg.vr.voice_mute_vrchat;
     dev.pointer.long_press = cfg.vr.long_press;
@@ -367,6 +368,7 @@ pub fn config_from_dev_view(
         typing_volume: dev.kb_prefs.volume,
         sound_pack: dev.kb_prefs.pack.clone(),
         voice_model: dev.kb_prefs.voice_model,
+        voice_compute: dev.kb_prefs.voice_compute,
         voice_mic: dev.kb_prefs.mic.clone(),
         voice_mute_vrchat: dev.kb_prefs.mute_vrchat,
         long_press: dev.pointer.long_press,
@@ -1522,6 +1524,7 @@ mod config_roundtrip_tests {
         v.background_fps = 15.0;
         v.size_keep = rsoverlay_core::config::SizeKeep::Height;
         v.voice_model = rsoverlay_core::config::VoiceModel::Accurate;
+        v.voice_compute = rsoverlay_core::config::VoiceCompute::Cpu;
         v.voice_mic = "{0.0.1.00000000}.{test}".into();
         v.voice_mute_vrchat = false;
         c.vr_state = VrState {

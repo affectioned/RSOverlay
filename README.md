@@ -100,8 +100,10 @@ frame time live, so you can check the claim yourself.
 - Real key hold (no fake auto-repeat, which matters in games), sticky and
   lockable modifiers, VRChat chatbox mode; minimal, compact or full
 - Voice typing: press the mic, speak, press it again. Speech is recognised
-  on your PC (Whisper, many languages); in VRChat mode it fills your
-  chatbox message and mutes your VRChat mic while you talk
+  on your PC (Whisper, many languages), on your graphics card by default
+  so your CPU stays free for the game (any NVIDIA / AMD / Intel GPU; falls
+  back to the CPU on its own); in VRChat mode it fills your chatbox
+  message and mutes your VRChat mic while you talk
 
 **Everything else**
 - Notifications: WebSocket API on `127.0.0.1:42069`, toasts + history.
@@ -195,7 +197,13 @@ cargo deny check
 
 Windows x64, Rust stable (edition 2021), CMake and libclang (voice typing
 builds whisper.cpp; install LLVM, or point `LIBCLANG_PATH` at a folder
-with `libclang.dll`). Settings live in
+with `libclang.dll`) and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home)
+(whisper.cpp's GPU backend; `VULKAN_SDK` must be set and `glslc` on PATH,
+which the installer does). Build into a short folder, e.g.
+`set CARGO_TARGET_DIR=C:	`: the Vulkan shader generator's CMake sub-build
+goes past Windows' 260-character path limit under a long `target` path
+(`FileTracker : error FTK1011`). The exe loads `vulkan-1.dll` lazily, so a
+PC without Vulkan still runs and voice typing uses the CPU. Settings live in
 `%APPDATA%\RSOverlay\` (`config.toml` hot-reloads; `layouts.toml`).
 
 ## Privacy and security

@@ -19,6 +19,10 @@ env:
   # bindgen (whisper.cpp bindings for voice typing) needs libclang;
   # the Windows runner ships LLVM here.
   LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+  # The Vulkan shader generator's CMake sub-build nests deeper than
+  # Windows' 260-character path limit under the default target folder,
+  # so build into a short one.
+  CARGO_TARGET_DIR: 'C:/t'
 
 jobs:
   github:
@@ -27,7 +31,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # Voice typing's whisper.cpp builds its Vulkan backend: it needs the
+      # SDK (headers, loader import library, glslc). Pinned by commit.
+      - uses: humbletim/install-vulkan-sdk@30ba978f977e81b72d091fc8888feb1fb26f9aff # v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: C:/t
 
       - name: Check tag matches Cargo version
         shell: bash
@@ -61,7 +73,7 @@ jobs:
         run: |
           name="RSOverlay-${GITHUB_REF_NAME}-windows-x64"
           mkdir -p "dist/$name"
-          cp target/release/rsoverlay.exe README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          cp ${CARGO_TARGET_DIR}/release/rsoverlay.exe README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
           cp docs/SOUNDS.md "dist/$name/CUSTOM-SOUNDS.md"
           cd dist
           7z a -tzip "$name.zip" "$name" > /dev/null
@@ -103,7 +115,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # Voice typing's whisper.cpp builds its Vulkan backend: it needs the
+      # SDK (headers, loader import library, glslc). Pinned by commit.
+      - uses: humbletim/install-vulkan-sdk@30ba978f977e81b72d091fc8888feb1fb26f9aff # v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: C:/t
       - name: Build (Steam)
         shell: bash
         run: |
@@ -117,7 +137,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p steam-depot
-          cp target/release/rsoverlay.exe README.md LICENSE-MIT LICENSE-APACHE steam-depot/
+          cp ${CARGO_TARGET_DIR}/release/rsoverlay.exe README.md LICENSE-MIT LICENSE-APACHE steam-depot/
       - uses: game-ci/steam-deploy@v3
         with:
           username: ${{ secrets.STEAM_USERNAME }}

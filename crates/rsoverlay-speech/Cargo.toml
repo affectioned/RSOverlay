@@ -9,5 +9,9 @@ authors.workspace = true
 [dependencies]
 anyhow.workspace = true
 tracing.workspace = true
-whisper-rs = { version = "0.16", default-features = false, features = ["tracing_backend"] }
+whisper-rs = { version = "0.16", default-features = false, features = ["tracing_backend", "vulkan"] }
+whisper-rs-sys = { version = "0.15", default-features = false }
 rsoverlay-core.workspace = true
+
+[dev-dependencies]
+tracing-subscriber.workspace = true

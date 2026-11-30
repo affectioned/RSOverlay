@@ -2005,6 +2005,8 @@ pub struct KeyboardPrefs {
     pub packs: Vec<String>,
     /// Voice typing (keyboard mic button).
     pub voice_model: rsoverlay_core::config::VoiceModel,
+    /// Voice typing runs on the GPU or the CPU.
+    pub voice_compute: rsoverlay_core::config::VoiceCompute,
     /// Microphone endpoint id; empty = Windows default.
     pub mic: String,
     /// Microphones found (listed when the card is first shown / Refresh).
@@ -2022,6 +2024,7 @@ impl Default for KeyboardPrefs {
             pack: String::new(),
             packs: Vec::new(),
             voice_model: rsoverlay_core::config::VoiceModel::Fast,
+            voice_compute: rsoverlay_core::config::VoiceCompute::Gpu,
             mic: String::new(),
             mics: None,
             mute_vrchat: true,
@@ -2080,7 +2083,7 @@ fn keyboard_card(ui: &mut egui::Ui, kb: &mut KeyboardPrefs, accent: egui::Color3
 
 /// Settings › Keyboard: voice typing (the mic button on the keyboard).
 fn voice_typing(ui: &mut egui::Ui, kb: &mut KeyboardPrefs) {
-    use rsoverlay_core::config::VoiceModel;
+    use rsoverlay_core::config::{VoiceCompute, VoiceModel};
     ui.label(theme::body_muted("Voice typing")).on_hover_text(
         "The mic button on the VR keyboard: speak, press it again, and the text is typed (or added to your VRChat message). Speech is recognised on this PC (Whisper); nothing is sent anywhere.",
     );
@@ -2099,6 +2102,25 @@ fn voice_typing(ui: &mut egui::Ui, kb: &mut KeyboardPrefs) {
                 kb.voice_model = v;
             }
         }
+    });
+    ui.horizontal(|ui| {
+        ui.label(theme::body_muted("Run on"));
+        for (v, label, tip) in [
+            (VoiceCompute::Gpu, "GPU", "Any graphics card (NVIDIA, AMD, Intel) through Vulkan. Keeps your CPU free for the game; the model sits in video memory only while you dictate and is released after a minute or two idle. Falls back to the CPU by itself when there's no usable GPU."),
+            (VoiceCompute::Cpu, "CPU", "Uses a few CPU cores while transcribing. Slower, but touches neither the GPU nor video memory."),
+        ] {
+            let sel = kb.voice_compute == v;
+            if ui
+                .selectable_label(sel, egui::RichText::new(label).color(if sel { theme::BG_ROOT } else { theme::FG_MUTED }))
+                .on_hover_text(tip)
+                .clicked()
+            {
+                kb.voice_compute = v;
+            }
+        }
+        let dev = rsoverlay_core::config::voice_device();
+        let text = if dev.is_empty() { "In use: shown after your first dictation".to_string() } else { format!("In use: {dev}") };
+        ui.label(theme::body_muted(&text));
     });
     let mics = kb.mics.get_or_insert_with(rsoverlay_audio::mic::devices).clone();
     ui.horizontal(|ui| {

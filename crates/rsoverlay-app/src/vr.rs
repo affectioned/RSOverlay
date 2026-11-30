@@ -2294,7 +2294,7 @@ mod imp {
                 w.set_enabled(dev_view.kb_prefs.mute_vrchat);
             }
             let osc_pair = osc.as_ref().zip(mute_watch.as_ref());
-            if let Some(text) = dictation.update(dev_view.kb_prefs.voice_model, osc_pair) {
+            if let Some(text) = dictation.update(dev_view.kb_prefs.voice_model, dev_view.kb_prefs.voice_compute, osc_pair) {
                 if keyboard.vrchat {
                     keyboard.append_vrc(&text);
                 } else if let Some(t) = text_target {
@@ -2309,7 +2309,7 @@ mod imp {
             }
             // Closing the keyboard ends a recording (it's transcribed).
             if !dev_view.show_keyboard && dictation.recording() {
-                let prefs = crate::dictation::VoicePrefs { model: dev_view.kb_prefs.voice_model, mic: &dev_view.kb_prefs.mic, mute_vrchat: dev_view.kb_prefs.mute_vrchat };
+                let prefs = crate::dictation::VoicePrefs { model: dev_view.kb_prefs.voice_model, compute: dev_view.kb_prefs.voice_compute, mic: &dev_view.kb_prefs.mic, mute_vrchat: dev_view.kb_prefs.mute_vrchat };
                 dictation.toggle(&prefs, osc_pair);
             }
             keyboard.dictation = dictation.state();
@@ -2347,7 +2347,7 @@ mod imp {
                     dev_view.send_chat(msg);
                 }
                 if kf.mic {
-                    let prefs = crate::dictation::VoicePrefs { model: dev_view.kb_prefs.voice_model, mic: &dev_view.kb_prefs.mic, mute_vrchat: dev_view.kb_prefs.mute_vrchat };
+                    let prefs = crate::dictation::VoicePrefs { model: dev_view.kb_prefs.voice_model, compute: dev_view.kb_prefs.voice_compute, mic: &dev_view.kb_prefs.mic, mute_vrchat: dev_view.kb_prefs.mute_vrchat };
                     dictation.toggle(&prefs, osc_pair);
                 }
                 if !kf.text.is_empty() {

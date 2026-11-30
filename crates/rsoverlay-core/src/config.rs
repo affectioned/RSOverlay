@@ -142,6 +142,8 @@ pub struct VrCfg {
     pub voice_mic: String,
     /// Mute your VRChat mic (OSC) while dictating, unmute after.
     pub voice_mute_vrchat: bool,
+    /// Voice typing: run Whisper on the GPU (default) or the CPU.
+    pub voice_compute: VoiceCompute,
 }
 
 /// Where things were left in VR — not choices made in Settings, but
@@ -168,6 +170,32 @@ pub enum VoiceModel {
     Fast,
     /// Whisper small (190 MB): better with accents and other languages.
     Accurate,
+}
+
+/// Where voice typing runs Whisper. The GPU (any Vulkan one) leaves the
+/// CPU to the game; it falls back to the CPU on its own when there's no
+/// usable GPU.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceCompute {
+    #[default]
+    Gpu,
+    Cpu,
+}
+
+static VOICE_DEVICE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// What voice typing actually runs on ("GPU (NVIDIA GeForce RTX 4070)",
+/// "CPU (no usable GPU)"); empty until the speech model first loads.
+/// Written by the speech worker, shown in Settings › Keyboard.
+pub fn voice_device() -> String {
+    VOICE_DEVICE.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+pub fn set_voice_device(label: &str) {
+    if let Ok(mut g) = VOICE_DEVICE.lock() {
+        *g = label.to_string();
+    }
 }
 
 /// Folder holding downloaded speech models, next to config.toml.
@@ -370,7 +398,7 @@ pub const DEFAULT_WRIST_COMPACT: u32 = 0x0F | (1 << 8) | (1 << 9) | (1 << 10) | 
 
 impl Default for VrCfg {
     fn default() -> Self {
-        Self { left_handed: false, clip_angle: 60.0, wrist_opacity: 1.0, run_as_admin: false, ui_scale: 1.0, show_lasers: true, laser_angle: 0.0, cursor_smoothing: 0.0, scroll_speed: 1.0, wrist_buttons: 0x13F, wrist_actions_rev: 3, media_theme: true, wrist_expanded: false, wrist_compact: DEFAULT_WRIST_COMPACT, keyboard_opacity: 1.0, typing_sounds: false, typing_volume: 0.4, sound_pack: String::new(), long_press: false, long_press_s: 0.6, double_click_s: 0.4, haptics: 1.0, grab_smoothing: 0.3, mouse_follows_laser: true, window_touch: false, block_game_input: false, steamvr_laser: false, click_point: 0.7, autohide_toolbars: false, hidden_apps: Vec::new(), restore_session: true, hide_wrist: false, hide_with_steamvr_dashboard: true, windows_follow_dashboard: true, grab_tilt: false, stick_axis_lock: true, pointer_size: 1.0, render_scale: 1.0, background_fps: 5.0, size_keep: SizeKeep::Auto, voice_model: VoiceModel::Fast, voice_mic: String::new(), voice_mute_vrchat: true }
+        Self { left_handed: false, clip_angle: 60.0, wrist_opacity: 1.0, run_as_admin: false, ui_scale: 1.0, show_lasers: true, laser_angle: 0.0, cursor_smoothing: 0.0, scroll_speed: 1.0, wrist_buttons: 0x13F, wrist_actions_rev: 3, media_theme: true, wrist_expanded: false, wrist_compact: DEFAULT_WRIST_COMPACT, keyboard_opacity: 1.0, typing_sounds: false, typing_volume: 0.4, sound_pack: String::new(), long_press: false, long_press_s: 0.6, double_click_s: 0.4, haptics: 1.0, grab_smoothing: 0.3, mouse_follows_laser: true, window_touch: false, block_game_input: false, steamvr_laser: false, click_point: 0.7, autohide_toolbars: false, hidden_apps: Vec::new(), restore_session: true, hide_wrist: false, hide_with_steamvr_dashboard: true, windows_follow_dashboard: true, grab_tilt: false, stick_axis_lock: true, pointer_size: 1.0, render_scale: 1.0, background_fps: 5.0, size_keep: SizeKeep::Auto, voice_model: VoiceModel::Fast, voice_mic: String::new(), voice_mute_vrchat: true, voice_compute: VoiceCompute::Gpu }
     }
 }
 
@@ -690,6 +718,22 @@ mod wrist_rev_tests {
         let old: super::VrCfg = toml::from_str("wrist_buttons = 127").unwrap();
         assert_eq!(old.wrist_actions_rev, 0);
         assert_eq!(super::VrCfg::default().wrist_actions_rev, 3);
+    }
+}
+
+#[cfg(test)]
+mod voice_compute_tests {
+    use super::{VoiceCompute, VrCfg};
+
+    #[test]
+    fn old_configs_get_the_gpu_and_the_choice_round_trips() {
+        let old: VrCfg = toml::from_str("voice_model = \"accurate\"").unwrap();
+        assert_eq!(old.voice_compute, VoiceCompute::Gpu);
+        assert_eq!(VrCfg::default().voice_compute, VoiceCompute::Gpu);
+        let cpu: VrCfg = toml::from_str("voice_compute = \"cpu\"").unwrap();
+        assert_eq!(cpu.voice_compute, VoiceCompute::Cpu);
+        let text = toml::to_string(&cpu).unwrap();
+        assert_eq!(toml::from_str::<VrCfg>(&text).unwrap().voice_compute, VoiceCompute::Cpu);
     }
 }
 

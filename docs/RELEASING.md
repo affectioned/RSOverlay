@@ -35,7 +35,11 @@ There are two channels:
    git push origin v0.2.0
    ```
 
-4. The workflow tests, builds `--release`, zips `rsoverlay.exe` with the
+4. The workflow installs the Vulkan SDK (voice typing's GPU backend,
+   `humbletim/install-vulkan-sdk` pinned by commit, SDK 1.4.309.0), builds
+   into `C:/t` (`CARGO_TARGET_DIR`: whisper.cpp's Vulkan shader build
+   overflows Windows' 260-character paths under the runner's default
+   `target`), tests, builds `--release`, zips `rsoverlay.exe` with the
    README, licences and the custom sounds guide, and publishes the release
    with your notes (GitHub's generated list if the file is missing) and a
    SHA-256 file.

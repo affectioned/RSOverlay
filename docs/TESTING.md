@@ -36,6 +36,20 @@ cargo clippy --workspace --all-targets -- -D warnings
 - Only call something "needs headset testing" when no harness can reach
   it, and say why.
 
+## Voice typing on the GPU
+
+- `cargo run -p rsoverlay-speech --example bench -- <16 kHz mono wav> gpu|cpu [runs]`
+  logs model load, warm-up (the first GPU run compiles shaders: ~15 s on a
+  cold driver cache, ~0.15 s after), per-run time, video memory and the
+  text. No OpenVR involved. Make a clip with System.Speech
+  (`SetOutputToWaveFile` with a 16 kHz mono 16-bit format).
+- `GGML_VK_VISIBLE_DEVICES=99` (no usable GPU) must give "CPU (no usable
+  GPU)"; copying the exe and patching every `vulkan-1.dll` string in it to
+  `vulkan-9.dll` simulates a PC without Vulkan ("CPU (no Vulkan driver
+  found)", no crash).
+- The GPU/CPU decision is `rsoverlay_speech::choose` (unit tested); the
+  Settings › Keyboard card shows the device in use.
+
 ## Still needs a headset
 
 - **Block game input while pointing**: depends on SteamVR's own

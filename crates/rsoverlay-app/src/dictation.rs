@@ -3,7 +3,7 @@
 //! the mic is live) and unmutes it right after.
 
 use rsoverlay_audio::mic::Recorder;
-use rsoverlay_core::config::VoiceModel;
+use rsoverlay_core::config::{VoiceCompute, VoiceModel};
 use rsoverlay_osc::{MicState, MuteWatch, OscClient};
 use rsoverlay_speech::{Event, Speech};
 use rsoverlay_ui::vrkeyboard::Dictation as KbState;
@@ -21,6 +21,7 @@ pub struct Dictation {
 /// The settings the mic button uses.
 pub struct VoicePrefs<'a> {
     pub model: VoiceModel,
+    pub compute: VoiceCompute,
     pub mic: &'a str,
     pub mute_vrchat: bool,
 }
@@ -33,7 +34,7 @@ impl Dictation {
     /// Mic button: start listening, or stop and transcribe.
     pub fn toggle(&mut self, prefs: &VoicePrefs, osc: Option<(&OscClient, &MuteWatch)>) {
         if let Some((rec, _)) = self.rec.take() {
-            self.finish(rec, prefs.model, osc);
+            self.finish(rec, prefs.model, prefs.compute, osc);
             return;
         }
         if self.speech.as_ref().is_some_and(|s| s.busy()) {
@@ -45,12 +46,15 @@ impl Dictation {
                 self.muted_vrc = client.toggle_voice().is_ok();
             }
         }
+        // Load the model while you speak, so it's ready when you stop.
+        let s = self.speech.get_or_insert_with(|| Speech::spawn(rsoverlay_core::config::models_dir()));
+        s.warm_up(&rsoverlay_core::config::models_dir(), prefs.model, prefs.compute);
         let mic = (!prefs.mic.is_empty()).then(|| prefs.mic.to_string());
         self.rec = Some((Recorder::start(mic), Instant::now()));
         self.status = KbState::Recording { level: 0.0, secs: 0.0 };
     }
 
-    fn finish(&mut self, rec: Recorder, model: VoiceModel, osc: Option<(&OscClient, &MuteWatch)>) {
+    fn finish(&mut self, rec: Recorder, model: VoiceModel, compute: VoiceCompute, osc: Option<(&OscClient, &MuteWatch)>) {
         if std::mem::take(&mut self.muted_vrc) {
             if let Some((client, watch)) = osc {
                 // Only if it's still muted (you may have unmuted yourself).
@@ -63,7 +67,7 @@ impl Dictation {
         match rec.finish() {
             Ok(audio) => {
                 let s = self.speech.get_or_insert_with(|| Speech::spawn(rsoverlay_core::config::models_dir()));
-                s.transcribe(audio, model);
+                s.transcribe(audio, model, compute);
                 self.status = KbState::Working("Transcribing…".into());
             }
             Err(e) => {
@@ -75,11 +79,11 @@ impl Dictation {
 
     /// Per frame: progress, the auto-stop at the time limit, and the
     /// finished text (once).
-    pub fn update(&mut self, model: VoiceModel, osc: Option<(&OscClient, &MuteWatch)>) -> Option<String> {
+    pub fn update(&mut self, model: VoiceModel, compute: VoiceCompute, osc: Option<(&OscClient, &MuteWatch)>) -> Option<String> {
         if let Some((rec, t0)) = &self.rec {
             if rec.ended() {
                 let (rec, _) = self.rec.take().expect("checked");
-                self.finish(rec, model, osc);
+                self.finish(rec, model, compute, osc);
             } else {
                 self.status = KbState::Recording { level: rec.level(), secs: t0.elapsed().as_secs_f32() };
             }
