@@ -1,7 +1,8 @@
 # RSOverlay
 
-An open-source SteamVR overlay written in Rust, for gamers and for people
-who work in VR. Bring your desktop windows into VR, keep a smartwatch-style
+A free, open-source SteamVR overlay and **XSOverlay alternative**, written
+in Rust, for gamers and for people who work in VR. It can import your
+XSOverlay settings and button binds. Bring your desktop windows into VR, keep a smartwatch-style
 toolbar on your wrist, type on a real keyboard layout, and see why your game
 is lagging, all from one native app that's built to stay out of your
 frame budget.
