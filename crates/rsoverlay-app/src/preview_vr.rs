@@ -88,6 +88,8 @@ struct Spec {
     width_m: f32,
     pose: Mat4,
     laser: Option<(f32, f32)>,
+    /// Window resize handle shown: (hx, hy, pressed).
+    edge: Option<(i8, i8, bool)>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -98,6 +100,9 @@ enum Preset {
     Dashboard,
     WristCompact,
     WristExpanded,
+    /// Window edge resize handle: hovered / being dragged (not in `ALL`).
+    Resize,
+    ResizeDrag,
 }
 
 impl Preset {
@@ -110,6 +115,8 @@ impl Preset {
             "social" => Self::Social,
             "wrist" | "wrist-compact" => Self::WristCompact,
             "wrist-expanded" => Self::WristExpanded,
+            "resize" => Self::Resize,
+            "resize-drag" => Self::ResizeDrag,
             _ => Self::Dashboard,
         }
     }
@@ -122,13 +129,15 @@ impl Preset {
             Self::Dashboard => "dashboard",
             Self::WristCompact => "wrist-compact",
             Self::WristExpanded => "wrist-expanded",
+            Self::Resize => "resize",
+            Self::ResizeDrag => "resize-drag",
         }
     }
 
     /// (yaw, pitch, dolly) the preset is framed from.
     fn camera(self) -> (f32, f32, f32) {
         match self {
-            Self::Work => (0.0, -0.20, -0.42),
+            Self::Work | Self::Resize | Self::ResizeDrag => (0.0, -0.20, -0.42),
             Self::Gaming => (-0.02, -0.32, -0.05),
             Self::Social => (0.0, -0.30, -0.36),
             Self::Dashboard => (-0.10, -0.16, -0.18),
@@ -145,14 +154,16 @@ impl Preset {
             width_m: rsoverlay_core::config::WRIST_WIDTH_M,
             pose: face_head(pos),
             laser,
+            edge: None,
         };
-        let keyboard = |pos: Vec3, laser| Spec { content: Content::Keyboard, size: KB, width_m: 0.75, pose: tilted(pos, -40.0), laser };
+        let keyboard = |pos: Vec3, laser| Spec { content: Content::Keyboard, size: KB, width_m: 0.75, pose: tilted(pos, -40.0), laser, edge: None };
         let window = |app, yaw, dist, h, w, laser| Spec {
             content: Content::Window(app),
             size: WIN,
             width_m: w,
             pose: face_head(arc(yaw, dist, h)),
             laser,
+            edge: None,
         };
         let widget = |tabs: Vec<WidgetKind>, yaw, dist, h| Spec {
             content: Content::Widgets(tabs),
@@ -160,6 +171,7 @@ impl Preset {
             width_m: 0.34,
             pose: face_head(arc(yaw, dist, h)),
             laser: None,
+            edge: None,
         };
         let dash = |page, yaw, dist, h, laser| Spec {
             content: Content::Dashboard(page),
@@ -167,6 +179,7 @@ impl Preset {
             width_m: 0.85,
             pose: face_head(arc(yaw, dist, h)),
             laser,
+            edge: None,
         };
         match self {
             // A workday in VR: code front and centre, notes and a
@@ -196,6 +209,12 @@ impl Preset {
                 widget(vec![WidgetKind::System, WidgetKind::NowPlaying], -40.0, 0.75, 1.52),
                 dash(Page::Home, 0.0, 0.72, 1.48, Some((0.07, 0.27))),
             ],
+            Self::Resize | Self::ResizeDrag => {
+                let drag = self == Self::ResizeDrag;
+                let mut editor = window(MockApp::Editor, 0.0, 1.05, 1.60, if drag { 1.15 } else { 0.9 }, Some(if drag { (1.0, 0.0) } else { (0.99, 0.04) }));
+                editor.edge = Some((1, 1, drag));
+                vec![window(MockApp::Notes, -40.0, 1.15, 1.58, 0.56, None), editor]
+            }
             Self::WristCompact => vec![wrist(false, Vec3::new(-0.15, 1.30, -0.30), Some((0.90, 0.07)))],
             Self::WristExpanded => vec![wrist(true, Vec3::new(-0.15, 1.30, -0.30), Some((0.90, 0.07)))],
         }
@@ -410,6 +429,7 @@ pub fn run(
                         ..Default::default()
                     };
                     let content = p.spec.content.clone();
+                    let (edge, width_m) = (p.spec.edge, p.spec.width_m);
                     p.egui.render(&gpu.device, &gpu.queue, &p.target.view, raw, |ctx| {
                         match content {
                             Content::Dashboard(page) => {
@@ -436,6 +456,12 @@ pub fn run(
                                     let mut opacity = 1.0;
                                     let _ = window_panel::toolbar(ui, bar, app.title(), None, Attach::World, false, None, Some(window_panel::WindowMenu { resizable: true, smooth: false, tilt: Some(false), snap: Some(true), switch: true }), Some(&mut opacity), accent);
                                 });
+                            }
+                        }
+                        if let Some((hx, hy, pressed)) = edge {
+                            rsoverlay_ui::shell::paint_resize_handle(ctx, hx, hy, pressed, width_m, accent);
+                            if pressed {
+                                rsoverlay_ui::shell::paint_grab_hud(ctx, rsoverlay_ui::shell::GrabHud { width_m, dist_m: 0.0, resizing: true }, accent);
                             }
                         }
                         rsoverlay_ui::laser::paint_cursor(ctx, cursor.map(|c| (c, false)), accent);

@@ -605,6 +605,22 @@ mod imp {
 
 
 
+    /// An in-progress edge resize: the trigger is held on a window's
+    /// handle. The opposite rim point stays put, the handle follows the
+    /// laser, the aspect is kept.
+    struct EdgeDrag {
+        hand: Hand,
+        /// The window's stable id.
+        seq: u32,
+        handle: EdgeHandle,
+        /// Laser point minus the handle point at the press, per metre of
+        /// width (the rim doesn't jump to the laser).
+        off: (f32, f32),
+        /// Edge-docked neighbours riding along (as in a grab).
+        followers: Vec<(u32, Affine3A)>,
+        size0: (f32, f32),
+    }
+
     fn open_window(
         overlay: &rsoverlay_openvr::Overlay<'_>,
         gpu: &GpuCtx,
@@ -1010,6 +1026,11 @@ mod imp {
         // space). The compositor carries it; `dash_pose` follows each frame.
         let mut dash_rel: Option<(u32, Affine3A)> = None;
         let mut grab: Option<Grab> = None;
+        // Resize handles on window edges: the drag, what each hand's laser
+        // is on (window seq + handle, for the hover tick), trigger edges.
+        let mut edge_drag: Option<EdgeDrag> = None;
+        let mut edge_hover: [Option<(u32, EdgeHandle)>; 2] = [None, None];
+        let mut prev_edge_down = [false; 2];
         // Monitor labels ("Q27G4", not "Monitor 0") before any window opens.
         crate::mirror_source::refresh_monitor_names();
         let mut wins: Vec<WinOverlay> = Vec::new();
@@ -1543,6 +1564,145 @@ mod imp {
                 }
             }
             prof.mark("route");
+            // ── Resize handles on window edges. The laser near a window's
+            // rim shows a handle; the trigger on it drags the window's
+            // size (the click never reaches the mirrored window).
+            let mut edge_ui: Vec<Option<(EdgeHandle, bool)>> = vec![None; wins.len()];
+            let mut edge_hud: Option<(usize, rsoverlay_ui::shell::GrabHud)> = None;
+            if !dev_view.pointer.edge_resize {
+                edge_drag = None;
+                edge_hover = [None, None];
+            }
+            for c in controllers.iter().filter(|_| dev_view.pointer.edge_resize) {
+                let s = hand_slot(c.hand);
+                let lhand = if c.hand == Hand::Left { laser::Hand::Left } else { laser::Hand::Right };
+                let down = c.trigger > 0.5;
+                let rising = down && !prev_edge_down[s];
+                prev_edge_down[s] = down;
+                let (origin, dir) = (Vec3A::from(c.origin), Vec3A::from(c.dir).normalize_or_zero());
+                // The hand's drag: follow the laser while the trigger holds.
+                if let Some(d) = edge_drag.as_ref().filter(|d| d.hand == c.hand) {
+                    let k = wins.iter().position(|w| w.seq == d.seq);
+                    let local = k.and_then(|k| ray_panel_local(&win_world(&wins[k], hmd.as_ref(), &controllers), origin, dir));
+                    let (Some(k), true) = (k, down) else {
+                        // Released (or the window closed): done, with a tick.
+                        edge_drag = None;
+                        if let Some(i) = &input {
+                            i.haptic(c.hand, GRAB_HAPTIC_S, 0.6 * dev_view.pointer.haptics);
+                        }
+                        continue;
+                    };
+                    let w = &mut wins[k];
+                    let pose = win_world(w, hmd.as_ref(), &controllers);
+                    let size = w.size_m();
+                    if let Some(l) = local {
+                        let target = (l.0 - d.off.0 * size.0, l.1 - d.off.1 * size.0);
+                        let new_w = (size.0 * edge_resize_scale(d.handle, size, target)).clamp(PANEL_WIDTH.0, PANEL_WIDTH.1);
+                        let np = edge_resized_pose(&pose, d.handle, size, new_w / size.0);
+                        w.panel.set_width(&overlay, new_w);
+                        match w.rel {
+                            Some((dev, _)) => {
+                                if let Some(dp) = device_pose(dev, hmd.as_ref(), &controllers) {
+                                    let rel = dp.inverse() * np;
+                                    w.rel = Some((dev, rel));
+                                    let _ = overlay.set_transform_device_relative(w.panel.handle, dev, &from_affine(&rel));
+                                }
+                            }
+                            None => {
+                                w.world = np;
+                                let _ = overlay.set_transform_absolute(w.panel.handle, &from_affine(&np));
+                            }
+                        }
+                        let nsize = w.size_m();
+                        let wp = win_world(w, hmd.as_ref(), &controllers);
+                        for (seq, rel) in &d.followers {
+                            if let Some(f) = wins.iter_mut().find(|f| f.seq == *seq) {
+                                f.world = wp * push_follower(*rel, d.size0, nsize);
+                                let _ = overlay.set_transform_absolute(f.panel.handle, &from_affine(&f.world));
+                            }
+                        }
+                    }
+                    edge_ui[k] = Some((d.handle, true));
+                    edge_hud = Some((k + WIN0, rsoverlay_ui::shell::GrabHud { width_m: wins[k].panel.width_m, dist_m: 0.0, resizing: true }));
+                    // No clicks anywhere while the handle is held.
+                    for list in samples.iter_mut() {
+                        for sm in list.iter_mut().filter(|sm| sm.hand == lhand) {
+                            sm.trigger = 0.0;
+                            sm.hit = None;
+                        }
+                    }
+                    continue;
+                }
+                // Otherwise: is the laser on a handle? (Our own ray-vs-quad
+                // at the panel's current pose: the rim is inside the quad
+                // even where the capture's letterbox lets lasers through.)
+                let mut found: Option<(usize, EdgeHandle, (f32, f32), f32)> = None;
+                if grab.as_ref().is_none_or(|g| g.hand != c.hand) {
+                    for (k, w) in wins.iter().enumerate() {
+                        if !w.panel.interactive() {
+                            continue;
+                        }
+                        let (sw, sh) = w.size_m();
+                        let quad = SimOverlay { pose: win_world(w, hmd.as_ref(), &controllers), width: sw, aspect: sh / sw.max(1e-3) };
+                        let Some((uv, d)) = quad.intersect(origin, dir) else { continue };
+                        // Something nearer on the beam (another window in
+                        // front) keeps the laser.
+                        if hand_hit[s].is_some_and(|(i, hd)| i != k + WIN0 && hd < d - 0.01) || found.is_some_and(|f| f.3 <= d) {
+                            continue;
+                        }
+                        let local = ((uv[0] - 0.5) * sw, (uv[1] - 0.5) * sh);
+                        if let Some(h) = edge_handle_at(local, (sw, sh)) {
+                            found = Some((k, h, local, d));
+                        }
+                    }
+                }
+                let now = found.map(|f| (wins[f.0].seq, f.1));
+                if now != edge_hover[s] {
+                    if now.is_some() {
+                        if let Some(i) = &input {
+                            i.haptic(c.hand, 0.008, 0.3 * dev_view.pointer.haptics);
+                        }
+                    }
+                    edge_hover[s] = now;
+                }
+                if let Some((k, h, local, _)) = found {
+                    let size = wins[k].size_m();
+                    let rim = edge_handle_point(h, size);
+                    let start = rising && edge_drag.is_none();
+                    edge_ui[k] = Some((h, start));
+                    if start {
+                        let pose = win_world(&wins[k], hmd.as_ref(), &controllers);
+                        // Edge-docked neighbours ride along, as in a grab.
+                        let followers = match wins[k].group {
+                            Some(g) => wins
+                                .iter()
+                                .enumerate()
+                                .filter(|&(j, f)| j != k && f.group == Some(g) && f.attach == Attach::World)
+                                .map(|(_, f)| (f.seq, pose.inverse() * f.world))
+                                .collect(),
+                            None => Vec::new(),
+                        };
+                        edge_drag = Some(EdgeDrag {
+                            hand: c.hand,
+                            seq: wins[k].seq,
+                            handle: h,
+                            off: ((local.0 - rim.0) / size.0, (local.1 - rim.1) / size.0),
+                            followers,
+                            size0: size,
+                        });
+                        if let Some(i) = &input {
+                            i.haptic(c.hand, GRAB_HAPTIC_S, 0.6 * dev_view.pointer.haptics);
+                        }
+                        info!("edge resize: window {} {:?}", wins[k].seq, (h.hx, h.hy));
+                        for list in samples.iter_mut() {
+                            for sm in list.iter_mut().filter(|sm| sm.hand == lhand) {
+                                sm.trigger = 0.0;
+                                sm.hit = None;
+                            }
+                        }
+                    }
+                }
+            }
             // ── SteamVR's laser: our ray only starts it (first reach of a
             // panel); SteamVR then draws the beam + dot, decides the hit
             // and sends mouse events, which replace our samples below.
@@ -1645,7 +1805,7 @@ mod imp {
             let mut released: Option<usize> = None;
             let mut released_hand: Option<Hand> = None;
             let mut grabbed_hand: Option<Hand> = None;
-            let mut hud: Option<(usize, rsoverlay_ui::shell::GrabHud)> = None;
+            let mut hud = edge_hud;
             for c in &controllers {
                 let s = hand_slot(c.hand);
                 let pressed = c.grip && !prev_grip[s];
@@ -2661,6 +2821,7 @@ mod imp {
                     continue;
                 }
                 let accent = dev_view.effective_accent();
+                let (edge_handle, width_m) = (edge_ui.get(k).copied().flatten(), w.panel.width_m);
                 let mut act = window_panel::WindowPanelAction::default();
                 if let Some((tabs, active)) = w.widgets.clone() {
                     // Widget group: tabs + live card + dock bar.
@@ -2672,6 +2833,9 @@ mod imp {
                         wa = dev_view.widget_ui(ctx, &tabs, active, attach, linked, pinned, inj);
                         if let Some((_, h)) = hud.filter(|(i, _)| *i == k + WIN0) {
                             rsoverlay_ui::shell::paint_grab_hud(ctx, h, accent);
+                        }
+                        if let Some((h, pressed)) = edge_handle {
+                            rsoverlay_ui::shell::paint_resize_handle(ctx, h.hx, h.hy, pressed, width_m, accent);
                         }
                     });
                     if let Some(i) = wa.select {
@@ -2708,6 +2872,9 @@ mod imp {
                         act = window_panel::show(ctx, &title, Some(handle_m), attach, blocked, icon, linked, opacity, pinned, show_toolbar, smooth, Some(tilt_on), Some(snap_on), accent);
                         if let Some((_, h)) = hud.filter(|(i, _)| *i == k + WIN0) {
                             rsoverlay_ui::shell::paint_grab_hud(ctx, h, accent);
+                        }
+                        if let Some((h, pressed)) = edge_handle {
+                            rsoverlay_ui::shell::paint_resize_handle(ctx, h.hx, h.hy, pressed, width_m, accent);
                         }
                     });
                     if let Some(r) = act.image_rect {

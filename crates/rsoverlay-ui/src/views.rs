@@ -1819,6 +1819,8 @@ fn vr_panels_card(
             .on_hover_text("While grabbing, the panel rotates with your hand. Off: it stays upright and faces you.");
         ui.checkbox(&mut ptr.autohide_toolbars, "Auto-hide window toolbars")
             .on_hover_text("A window's toolbar (dock, opacity, size, close) only appears while your laser is on it. Cleaner for watching a game or video.");
+        ui.checkbox(&mut ptr.edge_resize, "Resize handles on window edges")
+            .on_hover_text("Point at a window's edge or corner: a handle appears. Hold the trigger and drag to resize it.");
         ui.checkbox(axis_lock, "One stick action at a time")
             .on_hover_text("While grabbing: push/pull (stick up/down) and resize (stick left/right) don't mix. The direction you push first wins until the stick returns to centre.");
         ui.horizontal(|ui| {
@@ -2175,11 +2177,13 @@ pub struct PointerPrefs {
     pub click_point: f32,
     /// Window toolbars only while the laser is on the window.
     pub autohide_toolbars: bool,
+    /// Resize handle on window edges and corners.
+    pub edge_resize: bool,
 }
 
 impl Default for PointerPrefs {
     fn default() -> Self {
-        Self { long_press: false, long_press_s: 0.6, double_click_s: 0.4, haptics: 1.0, grab_smoothing: 0.3, mouse_follows: true, touch_input: false, block_game_input: false, steamvr_laser: false, click_point: 0.7, autohide_toolbars: false }
+        Self { long_press: false, long_press_s: 0.6, double_click_s: 0.4, haptics: 1.0, grab_smoothing: 0.3, mouse_follows: true, touch_input: false, block_game_input: false, steamvr_laser: false, click_point: 0.7, autohide_toolbars: false, edge_resize: true }
     }
 }
 

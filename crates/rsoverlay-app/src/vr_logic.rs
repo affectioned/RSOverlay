@@ -803,6 +803,87 @@ pub(crate) fn readable_width(src_px: u32, content_frac: f32, dist_m: f32, px_per
     (content_w / content_frac.clamp(0.2, 1.0), want > READ_MAX_ANGLE)
 }
 
+/// A resize handle on a panel's rim: which edge or corner, as the
+/// direction from the centre (x right, y up): (1, 1) top-right corner,
+/// (-1, 0) left edge, (0, 1) top edge. There is no bottom-edge handle:
+/// a window's toolbar lives there.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EdgeHandle {
+    pub hx: i8,
+    pub hy: i8,
+}
+
+/// How far in from the rim the handle catches the laser, metres.
+pub(crate) const EDGE_BAND_M: f32 = 0.02;
+/// Corner square of the top corners; the bottom ones use 1.25 x the band
+/// so the toolbar's icon and close button stay clickable.
+pub(crate) const EDGE_CORNER_M: f32 = 0.04;
+
+/// Handle under a laser point `local` (metres from the panel centre, y
+/// up) on a panel `size` (w, h) metres, if any. Zones follow the rim, so
+/// the handle sticks to the edge however the panel is moved or resized.
+pub(crate) fn edge_handle_at(local: (f32, f32), size: (f32, f32)) -> Option<EdgeHandle> {
+    let (hw, hh) = (size.0 / 2.0, size.1 / 2.0);
+    let (dx, dy) = (hw - local.0.abs(), hh - local.1.abs());
+    if dx < 0.0 || dy < 0.0 {
+        return None;
+    }
+    let small = size.0.min(size.1);
+    let band = EDGE_BAND_M.min(0.2 * small);
+    let (sx, sy) = (if local.0 < 0.0 { -1 } else { 1 }, if local.1 < 0.0 { -1 } else { 1 });
+    let corner = if sy < 0 { band * 1.25 } else { EDGE_CORNER_M.min(0.3 * small) };
+    if dx <= corner && dy <= corner {
+        Some(EdgeHandle { hx: sx, hy: sy })
+    } else if dx <= band {
+        Some(EdgeHandle { hx: sx, hy: 0 })
+    } else if dy <= band && sy > 0 {
+        Some(EdgeHandle { hx: 0, hy: 1 })
+    } else {
+        None
+    }
+}
+
+/// The handle's anchor point on the rim, panel-local metres.
+pub(crate) fn edge_handle_point(h: EdgeHandle, size: (f32, f32)) -> (f32, f32) {
+    (f32::from(h.hx) * size.0 / 2.0, f32::from(h.hy) * size.1 / 2.0)
+}
+
+/// Where a ray meets a panel's plane, panel-local metres (y up), also
+/// outside the quad (a drag leaves the panel). None if parallel / behind.
+pub(crate) fn ray_panel_local(pose: &Affine3A, origin: Vec3A, dir: Vec3A) -> Option<(f32, f32)> {
+    let n = pose.matrix3.z_axis;
+    let denom = n.dot(dir);
+    if denom.abs() < 1e-6 {
+        return None;
+    }
+    let t = n.dot(pose.translation - origin) / denom;
+    if t <= 0.0 {
+        return None;
+    }
+    let l = pose.inverse().transform_point3a(origin + dir * t);
+    Some((l.x, l.y))
+}
+
+/// Scale factor for dragging `h` to `target` (panel-local metres, the
+/// laser point minus the grab offset): the target's progress along the
+/// line from the opposite rim point to the handle, aspect kept.
+pub(crate) fn edge_resize_scale(h: EdgeHandle, size: (f32, f32), target: (f32, f32)) -> f32 {
+    let (hx, hy) = edge_handle_point(h, size);
+    let (ax, ay) = (-hx, -hy);
+    let (vx, vy) = (hx - ax, hy - ay);
+    let len2 = (vx * vx + vy * vy).max(1e-9);
+    (((target.0 - ax) * vx + (target.1 - ay) * vy) / len2).max(0.0)
+}
+
+/// The panel's pose after scaling by `s` about the point opposite the
+/// handle: that rim point stays where it is in the world, the handle's
+/// side follows the hand.
+pub(crate) fn edge_resized_pose(pose: &Affine3A, h: EdgeHandle, size: (f32, f32), s: f32) -> Affine3A {
+    let (hx, hy) = edge_handle_point(h, size);
+    let centre = Vec3A::new(hx * (s - 1.0), hy * (s - 1.0), 0.0);
+    Affine3A { translation: pose.transform_point3a(centre), ..*pose }
+}
+
 /// A stand-in for a SteamVR overlay (tests): a flat quad `width` metres
 /// wide (`aspect` = height / width) at `pose`, its face along +Z.
 /// Also used live as our own hit test for the wrist (see vr.rs).
@@ -857,6 +938,72 @@ mod sim {
     //! controller ray, stepped frame by frame through the same decisions
     //! the VR loop makes.
     use super::*;
+
+    #[test]
+    fn edge_handles_sit_on_the_rim() {
+        let size = (0.9, 0.5625);
+        let (hw, hh) = (0.45, 0.28125);
+        // Top-right corner, inside the corner square.
+        assert_eq!(edge_handle_at((hw - 0.01, hh - 0.01), size), Some(EdgeHandle { hx: 1, hy: 1 }));
+        // Bottom-right: the smaller toolbar-safe square.
+        assert_eq!(edge_handle_at((hw - 0.01, -hh + 0.01), size), Some(EdgeHandle { hx: 1, hy: -1 }));
+        assert_eq!(edge_handle_at((hw - 0.03, -hh + 0.01), size), None);
+        // Side and top edges away from the corners.
+        assert_eq!(edge_handle_at((-hw + 0.005, 0.0), size), Some(EdgeHandle { hx: -1, hy: 0 }));
+        assert_eq!(edge_handle_at((0.1, hh - 0.005), size), Some(EdgeHandle { hx: 0, hy: 1 }));
+        // The bottom edge belongs to the toolbar.
+        assert_eq!(edge_handle_at((0.0, -hh + 0.005), size), None);
+        // Inside, and outside the panel.
+        assert_eq!(edge_handle_at((0.0, 0.0), size), None);
+        assert_eq!(edge_handle_at((hw + 0.01, 0.0), size), None);
+        // A tiny panel keeps a content area.
+        assert_eq!(edge_handle_at((0.0, 0.0), (0.15, 0.09)), None);
+    }
+
+    #[test]
+    fn edge_resize_scales_about_the_opposite_corner() {
+        let pose = Affine3A::from_rotation_translation(Quat::from_rotation_y(0.4), Vec3A::new(1.0, 1.5, -2.0).into());
+        let size = (0.9, 0.5625);
+        let h = EdgeHandle { hx: 1, hy: 1 };
+        let corner = |p: &Affine3A, s: (f32, f32), hh: EdgeHandle| {
+            let (x, y) = edge_handle_point(hh, s);
+            p.transform_point3a(Vec3A::new(x, y, 0.0))
+        };
+        let anchor = corner(&pose, size, EdgeHandle { hx: -1, hy: -1 });
+        // Drag the corner out along the diagonal to 1.5x.
+        let t = (0.9, 0.5625);
+        let s = edge_resize_scale(h, size, (t.0, t.1));
+        assert!((s - 1.5).abs() < 1e-5, "{s}");
+        let np = edge_resized_pose(&pose, h, size, s);
+        let nsize = (size.0 * s, size.1 * s);
+        assert!((corner(&np, nsize, EdgeHandle { hx: -1, hy: -1 }) - anchor).length() < 1e-5);
+        // The handle corner ends up at the dragged point.
+        let want = pose.transform_point3a(Vec3A::new(t.0, t.1, 0.0));
+        assert!((corner(&np, nsize, h) - want).length() < 1e-5);
+        // Orientation untouched.
+        assert!(np.matrix3.abs_diff_eq(pose.matrix3, 1e-6));
+        // Dragging inside shrinks, and never goes negative.
+        assert!(edge_resize_scale(h, size, (0.0, 0.0)) < 1.0);
+        assert_eq!(edge_resize_scale(h, size, (-2.0, -2.0)), 0.0);
+        // Edge handle: aspect kept (only the x distance matters), the
+        // opposite edge's midpoint stays put.
+        let e = EdgeHandle { hx: -1, hy: 0 };
+        let s = edge_resize_scale(e, size, (-1.35, 0.2));
+        assert!((s - 2.0).abs() < 1e-5, "{s}");
+        let anchor = corner(&pose, size, EdgeHandle { hx: 1, hy: 0 });
+        let np = edge_resized_pose(&pose, e, size, s);
+        assert!((corner(&np, (size.0 * s, size.1 * s), EdgeHandle { hx: 1, hy: 0 }) - anchor).length() < 1e-5);
+    }
+
+    #[test]
+    fn a_ray_maps_onto_the_panel_plane() {
+        let pose = Affine3A::from_translation(Vec3A::new(0.0, 1.5, -2.0).into());
+        let l = ray_panel_local(&pose, Vec3A::new(0.0, 1.5, 0.0), Vec3A::new(0.1, 0.0, -1.0).normalize()).unwrap();
+        assert!((l.0 - 0.2).abs() < 1e-5 && l.1.abs() < 1e-5, "{l:?}");
+        // Still resolves well outside the quad, never behind the hand.
+        assert!(ray_panel_local(&pose, Vec3A::new(0.0, 1.5, 0.0), Vec3A::new(1.0, 0.0, -0.2).normalize()).is_some());
+        assert!(ray_panel_local(&pose, Vec3A::new(0.0, 1.5, 0.0), Vec3A::Z).is_none());
+    }
 
     #[test]
     fn size_preservation_keeps_the_chosen_side() {

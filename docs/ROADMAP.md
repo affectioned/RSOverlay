@@ -177,6 +177,11 @@ OVRAS's keyboard tools (RSOverlay's keyboard already covers them).
   crowd on non-SteamVR runtimes. *OVR #2.*
 - **Linux / Wayland capture backend** via PipeWire + xdg-desktop-portal.
   *OVR #1, the single loudest OVRT ask.*
+- **Linux, and running natively on the Steam Frame** (its own Linux,
+  with the PC's desktop streamed to it; XSOverlay shipped a preliminary
+  version in its 2026-11-30 .NET rewrite beta). Planned, but it needs far
+  more testing than the Windows build gets today, so not before the
+  Windows app is stable.
 - **End-user customization beyond accent.** Density presets, layout
   grid override, per-panel opacity, saved "profiles" users can swap at
   runtime. VR text size already ships (Accessibility); groundwork is in

@@ -45,6 +45,7 @@ Last reviewed: M77 (2026-11-26).
 | Right / middle click | ✅ | trackpad / button modifiers (M49) and dedicated bindable Right / Middle click actions (M70) |
 | Long-press | ✅ | M63: hold still → right click (opt-in, 0.3–1.5 s) |
 | Grab / push / scale gestures | ✅ | M44: rides the laser, stick push/pull + scale, two-hand scale, live size readout; one stick action at a time (M70) |
+| Resize handle on window edges | ✅ | M80: handle at the laser on a window's edge / corner, trigger-drag scales about the opposite corner; Settings › VR panels › Resize handles on window edges |
 | Rotate grabbed panels | ✅ | M70: Tilt panels with the controller (off by default: panels stay upright, facing you) |
 | Grab sensitivity / dampening | ✅ | M76: Grab smoothing slider (Settings › Pointer) |
 | Smart roll | ⛔ | covered by upright-by-default + optional tilt |

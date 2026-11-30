@@ -54,7 +54,7 @@ Free alternative to **XSOverlay** · Windows · SteamVR · MIT OR Apache-2.0
 
 ## Why I made it
 
-XSOverlay is paid and closed source, and built on a game engine that takes RAM and CPU your game could use. RSOverlay is one small native program, free and open.
+XSOverlay is paid and closed source. I wanted an overlay anyone can use for free, read and fix, and that shows its own CPU, RAM and GPU use, so you can check it isn't slowing your game.
 
 <!-- /intro -->
 
@@ -93,6 +93,9 @@ XSOverlay is paid and closed source, and built on a game engine that takes RAM a
 - Grab to carry, stick to push/pull and resize (one at a time, or both),
   two-hand scale, optional tilt with your controller, with a live
   size/distance readout while you do it
+- Resize handle: point at a window's edge or corner, a handle appears, hold
+  the trigger and drag. It scales about the opposite corner (aspect kept,
+  clicks never reach the window). Settings › VR panels › Resize handles on window edges
 - Every panel (windows, widgets, the dashboard) docks to world, head, left
   or right hand, and has a close button
 - Snap windows edge to edge into a wall that moves together
@@ -168,6 +171,7 @@ XSOverlay is paid and closed source, and built on a game engine that takes RAM a
 | Click / drag | Trigger |
 | Right / middle click | Hold trackpad down / up while clicking (Index, Vive, WMR), or bind dedicated buttons in SteamVR |
 | Grab a panel | Grip |
+| Resize a window | Trigger on the handle that shows at its edge / corner, drag |
 | Push / pull, resize (while grabbing) | Stick up/down, left/right |
 | Show / hide dashboard | Double-press left A / X (or the wrist Dashboard button) |
 
