@@ -32,6 +32,66 @@ mod imp {
     use tokio::runtime::Handle;
     use tracing::{info, warn};
 
+    /// RSO_PROFILE=1: per-section loop timing, logged every 10 s. Off, `mark`
+    /// is one branch.
+    struct LoopProfile {
+        on: bool,
+        last: Instant,
+        sections: Vec<(&'static str, f64, f64)>,
+        frames: u32,
+        total: f64,
+        since_log: Instant,
+    }
+
+    impl LoopProfile {
+        fn new() -> Self {
+            Self { on: std::env::var_os("RSO_PROFILE").is_some_and(|v| v != "0"), last: Instant::now(), sections: Vec::new(), frames: 0, total: 0.0, since_log: Instant::now() }
+        }
+
+        fn begin(&mut self) {
+            if self.on {
+                self.last = Instant::now();
+            }
+        }
+
+        /// Time since the previous mark goes to `name`.
+        fn mark(&mut self, name: &'static str) {
+            if !self.on {
+                return;
+            }
+            let now = Instant::now();
+            let ms = now.duration_since(self.last).as_secs_f64() * 1000.0;
+            self.last = now;
+            self.total += ms;
+            match self.sections.iter_mut().find(|s| s.0 == name) {
+                Some(s) => {
+                    s.1 += ms;
+                    s.2 = s.2.max(ms);
+                }
+                None => self.sections.push((name, ms, ms)),
+            }
+        }
+
+        fn end(&mut self) {
+            if !self.on {
+                return;
+            }
+            self.frames += 1;
+            if self.since_log.elapsed() >= Duration::from_secs(10) {
+                let n = f64::from(self.frames.max(1));
+                let mut parts: Vec<_> = self.sections.iter().filter(|s| s.1 / n >= 0.005).collect();
+                parts.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let text: Vec<String> = parts.iter().map(|s| format!("{} {:.3} (max {:.2})", s.0, s.1 / n, s.2)).collect();
+                info!("profile: {} frames; ms/frame incl. pace sleep {:.3}; {}", self.frames, self.total / n, text.join(", "));
+                self.sections.clear();
+                self.frames = 0;
+                self.total = 0.0;
+                self.since_log = Instant::now();
+            }
+            self.last = Instant::now();
+        }
+    }
+
     /// Click tick length. Short enough to read as a "detent", not a buzz.
     const CLICK_HAPTIC_US: u16 = 1200;
 
@@ -179,7 +239,18 @@ mod imp {
         hits: Vec<[f32; 4]>,
         /// Mask last sent to SteamVR (None = never sent).
         applied_mask: Option<Option<Vec<[f32; 4]>>>,
+        /// How long egui said it can wait before the next frame (seconds).
+        repaint_after: f64,
+        /// Input / laser activity keeps the panel drawing every frame until
+        /// this time (hover fades, scroll, key-up after a press settle).
+        busy_until: f64,
     }
+
+    /// An idle panel (no laser on it, no input, egui settled) still redraws
+    /// this often: clocks, meters, state changed elsewhere.
+    const IDLE_REDRAW_S: f64 = 0.25;
+    /// After the last activity a panel keeps drawing every frame this long.
+    const BUSY_TAIL_S: f64 = 0.6;
 
     impl VrPanel {
         #[allow(clippy::too_many_arguments)]
@@ -226,6 +297,8 @@ mod imp {
                 last_render: f64::NEG_INFINITY,
                 hits: Vec::new(),
                 applied_mask: None,
+                repaint_after: 0.0,
+                busy_until: f64::NEG_INFINITY,
             })
         }
 
@@ -290,6 +363,17 @@ mod imp {
             }
         }
 
+        /// Does the panel need a frame now? Always while `busy` (laser on it,
+        /// input queued, grabbed) and shortly after; otherwise only when egui
+        /// asked for one (animation) or the idle refresh is due. An unchanged
+        /// panel keeps its texture, so SteamVR needs nothing from us.
+        fn due(&mut self, time: f64, busy: bool) -> bool {
+            if busy {
+                self.busy_until = time + BUSY_TAIL_S;
+            }
+            time < self.busy_until || time - self.last_render >= self.repaint_after.min(IDLE_REDRAW_S)
+        }
+
         /// Run one egui frame + hand the texture to the compositor.
         fn render(
             &mut self,
@@ -309,7 +393,7 @@ mod imp {
                 events,
                 ..Default::default()
             };
-            self.egui.render(&gpu.device, &gpu.queue, &self.view, raw, build);
+            self.repaint_after = self.egui.render(&gpu.device, &gpu.queue, &self.view, raw, build).as_secs_f64();
             self.hits = rsoverlay_ui::theme::take_hit_areas(&self.egui.ctx)
                 .iter()
                 .map(|r| [r.min.x, r.min.y, r.width(), r.height()])
@@ -381,6 +465,11 @@ mod imp {
             overlay.clear_texture(self.handle).ok();
             overlay.destroy(self.handle).ok();
         }
+    }
+
+    /// Is any hand on / pressing / scrolling this panel this frame?
+    fn sampled_busy(samples: &[HandSample]) -> bool {
+        samples.iter().any(|s| s.hit.is_some() || s.trigger > 0.0 || s.stick_x != 0.0 || s.stick_y != 0.0)
     }
 
     fn to_affine(m: &HmdMatrix34_t) -> Affine3A {
@@ -1080,10 +1169,12 @@ mod imp {
         let mut frame = 0u64;
         // Average frame work, seconds (pacing).
         let mut work_ema = 0.0f64;
+        let mut prof = LoopProfile::new();
         info!("VR shell up — wrist on the off hand; double-press left A/X (or the wrist Menu button) shows the dashboard");
 
         while running.load(Ordering::SeqCst) {
             let frame_start = Instant::now();
+            prof.begin();
             // SteamVR is shutting down: leave with it (auto-launched
             // overlays are expected to; a straggler blocks the exit).
             if system.as_ref().is_some_and(|s| s.quit_requested()) {
@@ -1121,6 +1212,7 @@ mod imp {
                 }
             }
 
+            prof.mark("battery");
             // ── Wrist parenting: the non-dominant hand; re-resolved each
             // second (late controllers, handedness switched in Settings).
             let want_hand = if dev_view.vr_left_handed { Hand::Right } else { Hand::Left };
@@ -1147,6 +1239,7 @@ mod imp {
             // Settings › VR › Hide wrist toolbar applies immediately.
             wrist.set_visible(&overlay, wrist_parent.is_some() && !dev_view.vr_hide_wrist);
 
+            prof.mark("wrist attach");
             // Poses predicted to when this frame reaches the eyes: the
             // time the compositor draws the controller-parented beam and
             // cursor at, so the laser clicks exactly where it's drawn
@@ -1217,6 +1310,7 @@ mod imp {
                 toggle_edit = a.iter().any(|h| h.toggle_edit);
             }
 
+            prof.mark("poses+input");
             // ── Summon / dismiss: left B / menu button edge.
             // User laser-angle fine-tune: pitch the ray about the
             // controller's right axis.
@@ -1288,6 +1382,7 @@ mod imp {
                 }
             }
 
+            prof.mark("aim");
             // ── View-angle auto-hide (XSO behaviour) for every panel; a
             // panel being grabbed never fades.
             // SteamVR's own menu open: everything of ours steps aside.
@@ -1316,6 +1411,7 @@ mod imp {
                 }
             }
 
+            prof.mark("fade");
             // ── Laser routing: each hand's ray goes to the nearest panel.
             // Panels: 0 = wrist (never the left hand — it wears it),
             // 1 = dashboard, 2.. = window overlays.
@@ -1446,6 +1542,7 @@ mod imp {
                     list.push(HandSample { hand, hit, trigger, stick_x: c.stick[0], stick_y: c.stick[1], button });
                 }
             }
+            prof.mark("route");
             // ── SteamVR's laser: our ray only starts it (first reach of a
             // panel); SteamVR then draws the beam + dot, decides the hit
             // and sends mouse events, which replace our samples below.
@@ -1539,6 +1636,7 @@ mod imp {
             let kb_samples = samples.next().unwrap_or_default();
             let mut win_samples: Vec<Vec<HandSample>> = samples.collect();
 
+            prof.mark("svr laser");
             // ── Grab (XSO model). Grip on a panel: it rides the laser,
             // faces you, stays level. While held: stick Y push/pull,
             // stick X scale; a second hand gripping the same panel
@@ -1783,6 +1881,7 @@ mod imp {
                     }
                 }
             }
+            prof.mark("grab");
             // ── Docking outline: while a carried window is close enough to
             // snap, show where it will land (+ a tick as it comes in
             // range); flash on dock / unlink.
@@ -1853,6 +1952,7 @@ mod imp {
                 }
             }
 
+            prof.mark("dock");
             // ── Block game input while the laser is on a panel (opt-in):
             // the flag sits only on the panel being pointed at.
             // SteamVR's laser engaged always needs the flag (on the panel
@@ -1878,6 +1978,7 @@ mod imp {
                 capture_on = want_capture;
             }
 
+            prof.mark("block");
             // ── Laser: a beam and a cursor ring per hand, both static
             // textures placed in the world along the exact ray we hit-test
             // with, in the same frame: the beam ends at the hit, the ring
@@ -2061,10 +2162,12 @@ mod imp {
                 }
             }
 
+            prof.mark("laser draw");
             // ── Wrist frame.
             let wf = wrist.laser.update(&wrist_samples, dt);
             let mut act = rsoverlay_ui::wrist::WristAction::default();
-            if wrist.visible {
+            let wrist_busy = !wf.events.is_empty() || sampled_busy(&wrist_samples) || hud.is_some_and(|h| h.0 == 0) || wrist.last_render == f64::NEG_INFINITY;
+            if wrist.visible && wrist.due(time, wrist_busy) {
                 let accent = dev_view.effective_accent();
                 wrist.render(&gpu, &overlay, time, dt, wf.events, |ctx| {
                     act = dev_view.wrist_ui(ctx);
@@ -2156,6 +2259,7 @@ mod imp {
                 }
             }
 
+            prof.mark("wrist");
             // ── Dashboard bar: close + dock, the same as every window.
             if std::mem::take(&mut dev_view.dash_close) && dash.visible {
                 toggle_dash = true;
@@ -2189,6 +2293,7 @@ mod imp {
                 }
             }
 
+            prof.mark("dashbar");
             // ── Summon / dismiss the dashboard.
             if toggle_dash {
                 let show = !dash.visible;
@@ -2217,12 +2322,14 @@ mod imp {
                 dash.set_visible(&overlay, show);
             }
 
+            prof.mark("summon");
             // ── Dashboard frame (only while visible — hidden costs nothing).
             let mut df = dash.laser.update(&dash_samples, dt);
             if typed_target == Some(1) {
                 df.events.append(&mut typed);
             }
-            if dash.visible {
+            let dash_busy = !df.events.is_empty() || sampled_busy(&dash_samples) || hud.is_some_and(|h| h.0 == 1) || dash.last_render == f64::NEG_INFINITY;
+            if dash.visible && dash.due(time, dash_busy) {
                 let accent = dev_view.effective_accent();
                 let inj = injector.as_ref();
                 dash.render(&gpu, &overlay, time, dt, df.events, |ctx| {
@@ -2233,6 +2340,7 @@ mod imp {
                 });
             }
 
+            prof.mark("dash");
             // ── Card ↗ pop-out → new widget panel left of the dashboard.
             if let Some(kind) = dev_view.take_widget_request(&dash.egui.ctx) {
                 if wins.len() >= MAX_FLOATING {
@@ -2256,6 +2364,7 @@ mod imp {
                 }
             }
 
+            prof.mark("popout");
             // ── Keyboard overlay (own panel, both hands type).
             if dev_view.show_keyboard != kb.visible {
                 if dev_view.show_keyboard {
@@ -2316,7 +2425,8 @@ mod imp {
                 dictation.toggle(&prefs, osc_pair);
             }
             keyboard.dictation = dictation.state();
-            if kb.visible {
+            let kb_busy = sampled_busy(&kb_samples) || hud.is_some_and(|h| h.0 == 2) || kb.last_render == f64::NEG_INFINITY || internal || dictation.recording();
+            if kb.visible && kb.due(time, kb_busy) {
                 let hands: Vec<(laser::Hand, Option<egui::Pos2>, f32)> =
                     kb_samples.iter().map(|s| (s.hand, s.hit, s.trigger)).collect();
                 let accent = dev_view.effective_accent();
@@ -2362,6 +2472,7 @@ mod imp {
                 }
             }
 
+            prof.mark("keyboard");
             // ── Desktop page: list refresh + open requests.
             if std::mem::take(&mut dev_view.sources.wants_refresh) {
                 dev_view.sources.choices = list_sources();
@@ -2370,6 +2481,7 @@ mod imp {
                 thumbs.request(&dev_view.sources.choices);
             }
             thumbs.collect(&mut dev_view.sources);
+            prof.mark("desktop");
             // ── Monitor wall: every monitor, arced around you, left to
             // right as they sit on the desk.
             if std::mem::take(&mut dev_view.sources.wall_request) {
@@ -2421,6 +2533,7 @@ mod imp {
                     }
                 }
             }
+            prof.mark("wall");
             // ── Big screen: the main monitor, large and curved, ahead.
             if std::mem::take(&mut dev_view.sources.big_screen_request) {
                 if let Some(h) = &hmd {
@@ -2528,6 +2641,7 @@ mod imp {
                 }
             }
 
+            prof.mark("bigscreen");
             // ── Window overlays.
             let mut close: Vec<usize> = Vec::new();
             let mut splits: Vec<(usize, WidgetKind)> = Vec::new();
@@ -2810,6 +2924,7 @@ mod imp {
             }
             dev_view.open_windows = wins.iter().filter_map(|w| w.mirror.as_ref().map(|m| m.source.clone())).collect();
 
+            prof.mark("windows");
             // ── Layouts: save / load / favourite / clear. The favourite
             // loads once tracking is up.
             let mut load_now: Option<(String, rsoverlay_core::layouts::Layout)> = None;
@@ -2936,6 +3051,7 @@ mod imp {
                 info!("layout {what} loaded ({} panels)", wins.len());
             }
 
+            prof.mark("layouts");
             // ── Session autosave: the open arrangement, every few seconds
             // when it changed (and once more at shutdown).
             if session_pending.is_none() && favorite_pending.is_none() && session_checked.elapsed() >= Duration::from_secs(3) {
@@ -2972,6 +3088,7 @@ mod imp {
                 dash_pose: dash_pose.filter(|_| dev_view.dash_pinned && dash_rel.is_none()).map(|p| from_affine(&p).m),
             };
 
+            prof.mark("autosave");
             // ── Laser masks: only the surfaces a panel drew catch the
             // laser, so gaps and rounded corners let it through.
             {
@@ -3018,6 +3135,7 @@ mod imp {
                 }
             }
 
+            prof.mark("masks");
             // ── Haptic ticks for clicks on any panel. On SteamVR's laser
             // SteamVR plays them on whichever controller it's driving.
             let clicked = wf.haptic.is_some() || df.haptic.is_some() || !win_haptics.is_empty() || !kb_haptics.is_empty();
@@ -3048,6 +3166,7 @@ mod imp {
                 }
             }
 
+            prof.mark("haptic");
             // ── OSC out: chatbox + avatar parameters.
             if let Some(client) = &osc {
                 for (name, value) in dev_view.take_pending_osc() {
@@ -3062,6 +3181,7 @@ mod imp {
                 }
             }
 
+            prof.mark("osc");
             // ── Settings lifecycle: reset, external edits, persistence,
             // elevated restart.
             if dev_view.reset_requested {
@@ -3102,6 +3222,7 @@ mod imp {
                 }
             }
 
+            prof.mark("settings");
             // ── Notifications: drain the server, sounds, head-locked toasts.
             if let Some(n) = notify.as_mut() {
                 while let Ok(notif) = n.rx.try_recv() {
@@ -3168,6 +3289,7 @@ mod imp {
                 w.panel.apply_tint(&overlay, [tint[0], tint[1], tint[2], tint[3] * dim]);
             }
 
+            prof.mark("notif+tint");
             // One update per headset frame, finishing just before SteamVR
             // composes (vr_logic::pace_sleep); 11 ms without timing info.
             let work = frame_start.elapsed().as_secs_f64();
@@ -3185,7 +3307,9 @@ mod imp {
                     meas_work.3 += 1;
                 }
             }
+            prof.mark("pace");
             std::thread::sleep(Duration::from_secs_f64(wait));
+            prof.end();
         }
 
         // Persist everything before tearing down: the debounced config

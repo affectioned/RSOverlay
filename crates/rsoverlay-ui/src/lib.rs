@@ -88,6 +88,8 @@ impl EguiPanel {
     }
 
     /// Run a frame of egui and encode its render into the given texture view.
+    /// Returns how long egui can wait before it wants another frame
+    /// (animation, caret blink; `Duration::MAX` when it's settled).
     pub fn render<F: FnOnce(&egui::Context)>(
         &mut self,
         device: &wgpu::Device,
@@ -95,8 +97,9 @@ impl EguiPanel {
         target: &wgpu::TextureView,
         raw_input: egui::RawInput,
         build_ui: F,
-    ) {
+    ) -> std::time::Duration {
         let output = self.ctx.run(raw_input, build_ui);
+        let repaint_in = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
         let clipped = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         let desc = ScreenDescriptor {
             size_in_pixels: [self.width, self.height],
@@ -131,6 +134,7 @@ impl EguiPanel {
             self.renderer.free_texture(id);
         }
         queue.submit(Some(enc.finish()));
+        repaint_in
     }
 }
 

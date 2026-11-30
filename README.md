@@ -234,12 +234,15 @@ PC without Vulkan still runs and voice typing uses the CPU. Settings live in
 
 ## Performance targets
 
-| | Target |
-|---|---|
-| Cold start → first frame in VR | < 1 s |
-| Idle RAM with one mirror | < 150 MB |
-| Idle CPU | < 1 % |
-| Mirror latency | < 16 ms |
+| | Target | Measured |
+|---|---|---|
+| Cold start → first frame in VR | < 1 s | |
+| Idle RAM with one mirror | < 150 MB | ~183 MB working set: over target |
+| Idle CPU | < 1 % | ~2.4 % of one core (one mirror, keyboard open) |
+| GPU memory (dedicated) | | ~272 MB with a 2560 px mirror |
+| Mirror latency | < 16 ms | |
+
+Measured 2026-11-30, idle, SteamVR running (null headset driver), on a desktop with an RTX 5080; CPU is % of one core.
 
 Check them live in Settings › RSOverlay performance.
 
