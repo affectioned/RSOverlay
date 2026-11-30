@@ -198,11 +198,17 @@ pub struct MicCfg {
     /// Voice typing unmutes the mic while it records, then mutes again.
     /// Off: voice typing refuses to start while the mic is muted.
     pub voice_unmute: bool,
+    /// Also press Discord's own mute key whenever the Mic button or the
+    /// binding changes the mute, so Discord shows its red mute too.
+    pub discord_mute: bool,
+    /// The key combination set in Discord (User Settings > Keybinds >
+    /// Toggle Mute), e.g. `ctrl+shift+f13`. Empty = nothing is sent.
+    pub discord_keys: String,
 }
 
 impl Default for MicCfg {
     fn default() -> Self {
-        Self { mode: MicMode::Toggle, sounds: true, voice_unmute: true }
+        Self { mode: MicMode::Toggle, sounds: true, voice_unmute: true, discord_mute: false, discord_keys: String::new() }
     }
 }
 
@@ -327,6 +333,12 @@ pub struct NotificationsCfg {
     /// sound; they still land in history.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub muted_apps: Vec<String>,
+    /// Per app (its `sourceApp`): the sound its notifications play,
+    /// "none" (silent: toast, no sound), "builtin" or a WAV file name in
+    /// `sounds/`. An app not listed follows the type-based sounds above.
+    /// Kept after the plain fields: a TOML table must come last.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub app_sounds: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for NotificationsCfg {
@@ -341,6 +353,7 @@ impl Default for NotificationsCfg {
             sound_error: "builtin".into(),
             sound_low_battery: "builtin".into(),
             muted_apps: Vec::new(),
+            app_sounds: Default::default(),
         }
     }
 }

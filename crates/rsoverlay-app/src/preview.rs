@@ -194,6 +194,7 @@ pub fn seed_dev_view(
     dev.notif.volume = nc.volume.clamp(0.0, 1.0);
     dev.notif.sounds = [nc.sound_notification.clone(), nc.sound_warning.clone(), nc.sound_error.clone(), nc.sound_low_battery.clone()];
     dev.notif.muted = nc.muted_apps.clone();
+    dev.notif.app_sounds = nc.app_sounds.clone();
     dev.notif.files = rsoverlay_audio::alerts::list_sound_files(&rsoverlay_core::config::sounds_dir());
     dev.vr_state = cfg.vr_state.clone();
     dev.kb_favs = cfg.kb_favourites.clone().sanitized();
@@ -325,8 +326,9 @@ pub fn play_alert_sounds(dev: &mut rsoverlay_ui::views::DevView) {
     }
     let dir = rsoverlay_core::config::sounds_dir();
     // Several at once (a burst of toasts): one sound is enough.
-    if let Some((kind, v)) = due.last() {
-        rsoverlay_audio::alerts::play_alert(*kind, dev.notif.sound_for(*kind), &dir, dev.notif.volume * v);
+    if let Some(d) = due.last() {
+        let choice = d.choice.as_deref().unwrap_or_else(|| dev.notif.sound_for(d.kind));
+        rsoverlay_audio::alerts::play_alert(d.kind, choice, &dir, dev.notif.volume * d.volume);
     }
 }
 
@@ -334,10 +336,13 @@ pub fn play_alert_sounds(dev: &mut rsoverlay_ui::views::DevView) {
 /// sound for each change (not for voice typing's own open / close, which
 /// would chime at every dictation). Returns the changes, so the VR shell
 /// can add a haptic tick for a press of the binding.
-pub fn play_mic_cues(dev: &mut rsoverlay_ui::views::DevView) -> Vec<rsoverlay_audio::micmute::MicEvent> {
+pub fn play_mic_cues(dev: &mut rsoverlay_ui::views::DevView, discord: Option<&dyn crate::discord_mute::KeySender>) -> Vec<rsoverlay_audio::micmute::MicEvent> {
     use rsoverlay_audio::micmute::Cause;
     dev.tick_mic();
     let events = dev.take_mic_events();
+    // Discord's own mute follows what the user did (not Windows-side or
+    // voice typing changes).
+    crate::discord_mute::forward(&events, &dev.mic_cfg, discord);
     if dev.mic_cfg.sounds {
         // Several in one frame: the last state is what you should hear.
         if let Some(e) = events.iter().rev().find(|e| e.cause != Cause::Voice) {
@@ -444,6 +449,7 @@ pub fn config_from_dev_view(
         sound_error: e,
         sound_low_battery: b,
         muted_apps: dev.notif.muted.clone(),
+        app_sounds: dev.notif.app_sounds.clone(),
     };
     out.appearance.reduce_motion = dev.reduce_motion;
     out.macros = rsoverlay_core::config::Macros(
@@ -1066,7 +1072,7 @@ pub fn run(
                             }
                         }
                         play_alert_sounds(&mut dev_view);
-                        play_mic_cues(&mut dev_view);
+                        play_mic_cues(&mut dev_view, Some(&injector));
 
                         // 0b. CPU path only: drain the latest captured frame
                         // (coalesce — only the newest matters) and upload it.
@@ -1652,6 +1658,7 @@ mod config_roundtrip_tests {
             sound_error: "buzz.wav".into(),
             sound_low_battery: "none".into(),
             muted_apps: vec!["VRCX".into()],
+            app_sounds: [("Chatty".to_string(), "none".to_string()), ("VRCX".to_string(), "ping.wav".to_string())].into(),
         };
         c.gamepad = rsoverlay_core::config::GamepadCfg { enabled: true, dashboard: 0x0030, recenter: 0, keyboard: 0x1000 };
         c.imports.xso_offered = true;
@@ -1725,13 +1732,41 @@ wrist_compact = 15
         with_mic.mic.mode = rsoverlay_core::config::MicMode::HoldToTalk;
         with_mic.mic.sounds = false;
         with_mic.mic.voice_unmute = false;
+        with_mic.mic.discord_mute = true;
+        with_mic.mic.discord_keys = "ctrl+shift+f13".into();
         seed_dev_view(&mut dev, &with_mic, &TestHooks::default());
         assert_eq!(config_from_dev_view(&dev, &with_mic).mic, with_mic.mic);
         let text = toml::to_string_pretty(&with_mic).unwrap();
         assert!(text.contains("mode = \"hold_to_talk\""), "{text}");
         assert_eq!(toml::from_str::<rsoverlay_core::Config>(&text).unwrap().mic, with_mic.mic);
+        // An old config has no Discord key: off, nothing sent.
+        let old: rsoverlay_core::Config = toml::from_str("[mic]
+mode = \"toggle\"
+").unwrap();
+        assert!(!old.mic.discord_mute && old.mic.discord_keys.is_empty());
         // Off by default: Toggle mode, nothing to opt out of.
         assert_eq!(rsoverlay_core::Config::default().mic.mode, rsoverlay_core::config::MicMode::Toggle);
+    }
+
+    /// Per-app sounds: an old config has none (Default everywhere), and
+    /// the choices survive the dev view and the TOML round trip.
+    #[test]
+    fn per_app_sounds_default_to_none_and_round_trip() {
+        let old: rsoverlay_core::Config = toml::from_str("[notifications]
+muted_apps = [\"VRCX\"]
+").unwrap();
+        assert!(old.notifications.app_sounds.is_empty());
+        let mut dev = rsoverlay_ui::views::DevView::default();
+        seed_dev_view(&mut dev, &old, &TestHooks::default());
+        assert!(dev.notif.app_sounds.is_empty());
+        assert_eq!(dev.notif.plan_sound("VRCX", "default"), Some((rsoverlay_audio::alerts::AlertKind::Notification, None)));
+        let mut cfg = rsoverlay_core::Config::default();
+        cfg.notifications.app_sounds.insert("Chatty".into(), "none".into());
+        cfg.notifications.app_sounds.insert("VRCX".into(), "ping.wav".into());
+        seed_dev_view(&mut dev, &cfg, &TestHooks::default());
+        assert_eq!(config_from_dev_view(&dev, &cfg).notifications.app_sounds, cfg.notifications.app_sounds);
+        let text = toml::to_string_pretty(&cfg).unwrap();
+        assert_eq!(toml::from_str::<rsoverlay_core::Config>(&text).unwrap().notifications.app_sounds, cfg.notifications.app_sounds);
     }
 
     /// Updates rev 1: an old config (test builds off, no auto install)

@@ -325,7 +325,7 @@ pub struct DevView {
     /// Chime with the low-battery toast.
     pub battery_sound: bool,
     /// Alert sounds due, (kind, per-message volume); the app plays them.
-    pending_sounds: Vec<(rsoverlay_audio::alerts::AlertKind, f32)>,
+    pending_sounds: Vec<DueSound>,
     /// VR toast placement + alert sound choices (Settings › Notifications).
     pub notif: NotificationPrefs,
     /// Toasts are drawn on their own panel (VR), not over the dashboard.
@@ -657,8 +657,8 @@ impl DevView {
         }
         self.unread += 1;
         // The sender picks a category; the user's slot decides the file.
-        if let Some(kind) = rsoverlay_audio::alerts::AlertKind::from_audio_path(&n.audio_path) {
-            self.pending_sounds.push((kind, n.volume.clamp(0.0, 1.0)));
+        if let Some((kind, choice)) = self.notif.plan_sound(&n.source_app, &n.audio_path) {
+            self.pending_sounds.push(DueSound { kind, volume: n.volume.clamp(0.0, 1.0), choice });
         }
         let timeout = n.timeout.clamp(0.5, 30.0);
         let expires = Instant::now() + Duration::from_secs_f32(timeout);
@@ -706,8 +706,21 @@ impl DevView {
         }
     }
 
+    /// Apps that sent notifications this session (history), plus the ones
+    /// already muted or given a sound: what the per-app lists offer.
+    pub fn notification_apps(&self) -> Vec<String> {
+        let mut apps: Vec<String> = Vec::new();
+        let seen = self.history.iter().rev().map(|h| h.n.source_app.as_str());
+        for a in seen.chain(self.notif.muted.iter().map(String::as_str)).chain(self.notif.app_sounds.keys().map(String::as_str)) {
+            if !a.is_empty() && !apps.iter().any(|x| x == a) {
+                apps.push(a.to_string());
+            }
+        }
+        apps
+    }
+
     /// Alert sounds due since the last call (the app plays them).
-    pub fn take_sounds(&mut self) -> Vec<(rsoverlay_audio::alerts::AlertKind, f32)> {
+    pub fn take_sounds(&mut self) -> Vec<DueSound> {
         std::mem::take(&mut self.pending_sounds)
     }
 
@@ -743,7 +756,7 @@ impl DevView {
         let shown: Vec<BatteryReading> = readings.iter().filter(|r| !self.battery_hidden.contains(&r.label)).cloned().collect();
         for mut n in self.low_battery.update(&shown, self.battery_warn_pct) {
             if self.battery_sound {
-                self.pending_sounds.push((rsoverlay_audio::alerts::AlertKind::LowBattery, 1.0));
+                self.pending_sounds.push(DueSound { kind: rsoverlay_audio::alerts::AlertKind::LowBattery, volume: 1.0, choice: None });
             }
             // Its own sound (above), not the generic notification one.
             n.audio_path = "none".into();
@@ -1146,7 +1159,8 @@ impl DevView {
                         Some("wrist-toolbar")
                     }
                     10 => {
-                        notifications_card(ui, &mut self.notif, &mut self.pending_sounds, accent);
+                        let apps = self.notification_apps();
+                        notifications_card(ui, &mut self.notif, &mut self.pending_sounds, &apps, accent);
                         Some("notifications")
                     }
                     11 => {
@@ -1633,7 +1647,8 @@ impl DevView {
                     r.add_space(theme::GUTTER);
                     wrist_toolbar_card(r, &mut self.wrist_buttons, &mut self.wrist_compact, self.session.is_some().then_some(&mut self.session_reset), accent);
                     r.add_space(theme::GUTTER);
-                    notifications_card(r, &mut self.notif, &mut self.pending_sounds, accent);
+                    let apps = self.notification_apps();
+                    notifications_card(r, &mut self.notif, &mut self.pending_sounds, &apps, accent);
                     r.add_space(theme::GUTTER);
                     self.night_light.card(r, minute_of_day(), accent);
                     r.add_space(theme::GUTTER);
@@ -2349,6 +2364,26 @@ fn microphone_card(ui: &mut egui::Ui, cfg: &mut rsoverlay_core::config::MicCfg, 
             .on_hover_text("A short soft chime, falling when the mic mutes and rising when it opens. Uses the alert volume (Settings > Notifications); silent at 0.");
         ui.checkbox(&mut cfg.voice_unmute, "Voice typing opens a muted mic")
             .on_hover_text("While you dictate on the VR keyboard the mic is unmuted, then muted again. Note that Discord and the game hear it open meanwhile. Off: voice typing asks you to unmute first.");
+        ui.checkbox(&mut cfg.discord_mute, "Also press Discord's mute key")
+            .on_hover_text("Discord has no mute key of its own: in Discord, open User Settings > Keybinds, add \"Toggle Mute\" and record a combination nothing else uses (F13 to F24 are safe), then type the same one here. RSOverlay presses it whenever you mute or unmute with the Mic button or the binding (in the hold modes, on press and on release), so Discord shows its red mute too. Your Windows mic is muted either way; Discord's mute only changes its icon and what the server shows. RSOverlay can't see Discord's state: if you click Discord's own mute by hand the two get out of step, and one more press of Mic puts them right.");
+        if cfg.discord_mute {
+            ui.horizontal(|ui| {
+                ui.label(theme::body_muted("Discord's key"));
+                let err = (!cfg.discord_keys.trim().is_empty()).then(|| cfg.discord_keys.trim().to_ascii_lowercase().parse::<rsoverlay_input::Shortcut>().err()).flatten();
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut cfg.discord_keys)
+                        .desired_width(150.0)
+                        .hint_text("ctrl+shift+f13")
+                        .text_color(if err.is_some() { theme::DANGER } else { theme::FG_PRIMARY }),
+                );
+                if let Some(e) = &err {
+                    resp.on_hover_text(e.to_string());
+                }
+            });
+            if cfg.discord_keys.trim().is_empty() {
+                ui.label(theme::body_muted("Type the combination you gave \"Toggle Mute\" in Discord. The key also reaches the game in front of you, so pick one it ignores."));
+            }
+        }
         if let Some(s) = status {
             let text = if !s.present { "No microphone found".to_string() } else { format!("{}: {}", s.device, if s.muted { "muted" } else { "live" }) };
             ui.label(theme::body_muted(&text));
@@ -2417,12 +2452,26 @@ pub struct NotificationPrefs {
     pub files: Vec<String>,
     /// Muted source apps: history only, no toast or sound.
     pub muted: Vec<String>,
+    /// Per source app: "none" (silent), "builtin" or a sound file name.
+    /// No entry = Default (follow the type-based slots above).
+    pub app_sounds: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for NotificationPrefs {
     fn default() -> Self {
-        Self { size_m: 0.30, offset_y: -0.12, distance_m: 0.65, volume: 0.6, sounds: std::array::from_fn(|_| "builtin".into()), files: Vec::new(), muted: Vec::new() }
+        Self { size_m: 0.30, offset_y: -0.12, distance_m: 0.65, volume: 0.6, sounds: std::array::from_fn(|_| "builtin".into()), files: Vec::new(), muted: Vec::new(), app_sounds: Default::default() }
     }
+}
+
+/// An alert sound waiting to be played by the app.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DueSound {
+    pub kind: rsoverlay_audio::alerts::AlertKind,
+    /// Per-message volume, multiplied with the alert volume.
+    pub volume: f32,
+    /// A per-app choice ("builtin" or a file name) that replaces the
+    /// slot for `kind`; `None` = use the slot.
+    pub choice: Option<String>,
 }
 
 impl NotificationPrefs {
@@ -2430,12 +2479,31 @@ impl NotificationPrefs {
         let i = rsoverlay_audio::alerts::AlertKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
         &self.sounds[i]
     }
+
+    /// The sound a notification from `app` calls for: `None` = silence,
+    /// otherwise its category and, when the user picked a sound for this
+    /// app, that choice (replacing the category's slot).
+    ///
+    /// * The sender saying `"none"` stays silent (it asked for it).
+    /// * A per-app "Silent" is silent: the toast still shows.
+    /// * Any other per-app choice wins over the category's slot, so a
+    ///   warning from that app plays the app's sound too.
+    /// * The sender can never name a file (see `rsoverlay_audio::alerts`).
+    pub fn plan_sound(&self, app: &str, audio_path: &str) -> Option<(rsoverlay_audio::alerts::AlertKind, Option<String>)> {
+        let kind = rsoverlay_audio::alerts::AlertKind::from_audio_path(audio_path)?;
+        match self.app_sounds.get(app).filter(|_| !app.is_empty()).map(String::as_str) {
+            Some(rsoverlay_audio::alerts::NONE) => None,
+            Some(choice) => Some((kind, Some(choice.to_string()))),
+            None => Some((kind, None)),
+        }
+    }
 }
 
 fn notifications_card(
     ui: &mut egui::Ui,
     n: &mut NotificationPrefs,
-    test: &mut Vec<(rsoverlay_audio::alerts::AlertKind, f32)>,
+    test: &mut Vec<DueSound>,
+    apps: &[String],
     accent: egui::Color32,
 ) {
     use rsoverlay_audio::alerts::{AlertKind, BUILTIN, NONE};
@@ -2477,12 +2545,13 @@ fn notifications_card(
                     }
                 });
                 if ui.small_button("▶").on_hover_text("Test").clicked() {
-                    test.push((kind, 1.0));
+                    test.push(DueSound { kind, volume: 1.0, choice: None });
                 }
                 ui.end_row();
             }
         }
         });
+        app_sounds_section(ui, n, test, apps);
         ui.horizontal(|ui| {
             let dir = rsoverlay_core::config::sounds_dir();
             if ui.small_button("Refresh").clicked() {
@@ -2499,6 +2568,60 @@ fn notifications_card(
             "Drop .wav files (16-bit PCM, up to 2 MB) into {} and press Refresh. Apps sending notifications pick the category (default / warning / error); you pick the sound.",
             rsoverlay_core::config::sounds_dir().display()
         ));
+    });
+}
+
+/// Per-app sound choice, under the alert slots: one row per app that has
+/// sent notifications. Default follows the slots above; Silent keeps the
+/// toast but plays nothing (Mute, in History, hides the toast too).
+fn app_sounds_section(ui: &mut egui::Ui, n: &mut NotificationPrefs, test: &mut Vec<DueSound>, apps: &[String]) {
+    use rsoverlay_audio::alerts::{AlertKind, BUILTIN, NONE};
+    ui.add_space(6.0);
+    ui.label(theme::body_muted("Sound per app"))
+        .on_hover_text("Default follows the sounds above. Silent still shows the toast, just without sound; to hide an app's toasts too, use Mute in the history. An app that asks for no sound stays silent.");
+    if apps.is_empty() {
+        ui.label(theme::body_muted("Apps that send notifications show up here."));
+        return;
+    }
+    egui::ScrollArea::vertical().id_source("app-sounds").max_height(150.0).auto_shrink([true, true]).show(ui, |ui| {
+        egui::Grid::new("app-sound-rows").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
+            for app in apps {
+                let muted = n.muted.contains(app);
+                ui.label(if muted { theme::body_muted(&format!("{app} (muted)")) } else { theme::body_muted(app) });
+                let cur = n.app_sounds.get(app).cloned();
+                let shown = match cur.as_deref() {
+                    None => "Default".to_string(),
+                    Some(BUILTIN) => "Built-in".to_string(),
+                    Some(NONE) => "Silent".to_string(),
+                    Some(f) => f.to_string(),
+                };
+                let mut pick = cur.clone();
+                egui::ComboBox::from_id_source(("app-sound", app)).selected_text(shown).width(150.0).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut pick, None, "Default");
+                    ui.selectable_value(&mut pick, Some(NONE.to_string()), "Silent");
+                    ui.selectable_value(&mut pick, Some(BUILTIN.to_string()), "Built-in");
+                    for f in &n.files {
+                        ui.selectable_value(&mut pick, Some(f.clone()), f);
+                    }
+                });
+                if pick != cur {
+                    match pick {
+                        Some(c) if n.app_sounds.len() < MAX_MUTED || n.app_sounds.contains_key(app) => {
+                            n.app_sounds.insert(app.chars().take(64).collect(), c);
+                        }
+                        Some(_) => {}
+                        None => {
+                            n.app_sounds.remove(app);
+                        }
+                    }
+                }
+                let play = n.app_sounds.get(app).filter(|c| c.as_str() != NONE).cloned();
+                if ui.add_enabled(cur.as_deref() != Some(NONE), egui::Button::new("▶").small()).on_hover_text("Test").clicked() {
+                    test.push(DueSound { kind: AlertKind::Notification, volume: 1.0, choice: play });
+                }
+                ui.end_row();
+            }
+        });
     });
 }
 
@@ -3292,6 +3415,44 @@ mod mute_tests {
         dev.push_notification(Notification { title: "hi".into(), source_app: "Friend".into(), ..Default::default() });
         assert_eq!(dev.toasts.len(), 1);
         assert_eq!(dev.unread, 1);
+    }
+
+    fn sent(dev: &mut DevView, app: &str, audio: &str) -> Vec<DueSound> {
+        dev.push_notification(Notification { title: "t".into(), source_app: app.into(), audio_path: audio.into(), volume: 0.5, ..Default::default() });
+        dev.take_sounds()
+    }
+
+    #[test]
+    fn per_app_sound_replaces_the_slot_silent_keeps_the_toast() {
+        use rsoverlay_audio::alerts::AlertKind;
+        let mut dev = DevView::default();
+        dev.notif.app_sounds.insert("Pinger".into(), "ping.wav".into());
+        dev.notif.app_sounds.insert("Quiet".into(), "none".into());
+        // Unlisted app: the category's slot (no override).
+        assert_eq!(sent(&mut dev, "Friend", "warning"), vec![DueSound { kind: AlertKind::Warning, volume: 0.5, choice: None }]);
+        // Listed app: its sound wins, whatever the category.
+        assert_eq!(sent(&mut dev, "Pinger", "error"), vec![DueSound { kind: AlertKind::Error, volume: 0.5, choice: Some("ping.wav".into()) }]);
+        // Silent: toast, no sound.
+        let toasts = dev.toasts.len();
+        assert!(sent(&mut dev, "Quiet", "default").is_empty());
+        assert_eq!(dev.toasts.len(), toasts + 1);
+        // The sender asking for no sound stays silent even with a sound set.
+        assert!(sent(&mut dev, "Pinger", "none").is_empty());
+        // Mute beats everything: no toast, no sound.
+        dev.notif.muted = vec!["Pinger".into()];
+        let toasts = dev.toasts.len();
+        assert!(sent(&mut dev, "Pinger", "default").is_empty());
+        assert_eq!(dev.toasts.len(), toasts);
+    }
+
+    #[test]
+    fn the_per_app_list_has_apps_from_history_mute_and_sounds() {
+        let mut dev = DevView::default();
+        dev.push_notification(Notification { source_app: "VRCX".into(), ..Default::default() });
+        dev.push_notification(Notification { source_app: String::new(), ..Default::default() });
+        dev.notif.muted = vec!["Chatty".into(), "VRCX".into()];
+        dev.notif.app_sounds.insert("Old".into(), "none".into());
+        assert_eq!(dev.notification_apps(), vec!["VRCX", "Chatty", "Old"]);
     }
 }
 

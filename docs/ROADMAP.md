@@ -11,7 +11,7 @@ scratch against public Windows / OpenVR APIs.
 
 ---
 
-## What's shipped (M0 → M82)
+## What's shipped (M0 → M84)
 
 Last reviewed 2026-11-26. Parity detail lives in
 [XSO_PARITY.md](XSO_PARITY.md).
@@ -123,6 +123,20 @@ Last reviewed 2026-11-26. Parity detail lives in
   layout, opacity, pin, repeat, VRChat mode) saved and switched from a star
   on the keyboard's bar; the keyboard glides to the saved spot, never while
   grabbed. Rename / delete in Settings › Keyboard. Stored in `config.toml`.
+- **M83:** per-app notification sounds: each app that has sent notifications
+  (the per-app mute list) can be Default (the type-based sound), Silent
+  (toast, no sound), Built-in or any WAV in `sounds/`, in Settings ›
+  Notifications. Mute is unchanged (no toast, no sound). A per-app choice
+  replaces the category's sound; an app asking for `"none"` stays silent;
+  an app can still never name a file. Stored as `[notifications.app_sounds]`;
+  old configs are Default everywhere.
+- **M84:** Discord mute shortcut on the mic button: Settings › Microphone ›
+  Also press Discord's mute key (off by default) plus the combination set in
+  Discord. Pressed once per mute change the user makes (Toggle: each toggle;
+  hold modes: on press and release; wrist click: once), never for Windows /
+  headset-side changes, voice typing, device changes or the start / exit
+  restores. Discord's state can't be read, so a hand-clicked Discord mute
+  puts the two out of step until the next change.
 
 ## XSOverlay parity: remaining gaps
 
@@ -160,9 +174,9 @@ RSOverlay, in this order:
    VRChat and everything else are muted at once. Modes: toggle, hold to
    talk, hold to mute. A mute icon on the wrist and a short sound on mute
    and unmute. Reuses the mic code from voice typing.
-   - **Discord mute preset (not done):** for people who want Discord's own mute (the
-     red icon), the button can also send Discord's mute hotkey through a
-     ready-made macro. Ties in with the Discord button bar below.
+   - **Discord mute shortcut. Shipped (M84).** For people who want Discord's own
+     mute (the red icon), the button also presses the mute key set in Discord
+     (Settings › Microphone). Ties in with the Discord button bar below.
 2. **Audio device switching in VR. Shipped (M80).** Pick the output (headset, speakers)
    and the mic from the volume panel, without taking the headset off.
 3. **Session stats on the wrist. Shipped (M81).** Cable turn counter (how far
@@ -180,8 +194,8 @@ OVRAS's keyboard tools (RSOverlay's keyboard already covers them).
 ## Mid-term
 
 - **Notifications polish.** History (also as a pop-out widget),
-  clear-all, VR size / offset and per-app mute shipped; next: per-app
-  sounds. *XSO #127/#128/#131.*
+  clear-all, VR size / offset, per-app mute and per-app sounds (M83)
+  shipped. *XSO #127/#128/#131.*
 - **Per-layout keyboard presets. Favourites shipped (M82).** Layout slots
   already store the keyboard pose (M53); the keyboard now also has up to
   five favourites with a quick-switch star. Not done: a favourite that

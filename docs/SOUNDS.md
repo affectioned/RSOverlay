@@ -25,6 +25,7 @@ your own. None of them are borrowed from other overlays:
 | Low battery | A headset / controller / tracker drops below your warning % | Settings › **Notifications** |
 
 Every slot can also be **Silent**, and each has its own volume slider.
+Each app can also have its own sound (see "A sound per app" below).
 
 ## 1. Find the sounds folder
 
@@ -76,13 +77,30 @@ Tips:
 
 The same file can be used for several slots.
 
+### A sound per app
+
+Under the four slots, **Settings › Notifications › Sound per app** lists
+every app that has sent a notification (the same list as the history's
+Mute). For each one pick:
+
+- **Default**: follow the slots above (what every app does at first),
+- **Silent**: the toast still appears, only the sound is skipped,
+- **Built-in**, or any file from the sounds folder: that sound plays for this
+  app's notifications, whether the app called them normal, warning or error.
+
+**▶** tests it. This is different from **Mute** (the history's "Mute
+<app>"), which hides the app's toasts as well as the sound; a muted app is
+marked "(muted)" in the list. Choices are kept in `config.toml`; an app that
+asks for no sound (`"audioPath": "none"`) stays silent whatever you chose.
+
 ### For app developers
 
 Apps that send notifications to RSOverlay (the XSOverlay-compatible API,
 see [NOTIFICATION_API.md](NOTIFICATION_API.md)) choose the **category**
 with `audioPath`: `"default"`, `"warning"`, `"error"` or `"none"`. The
-*user* decides which sound each category plays. File paths in
-`audioPath` are not played, for safety.
+*user* decides which sound each category plays, and can give an app a sound
+of its own (which then replaces the category's). File paths in `audioPath`
+are not played, for safety.
 
 ## 4. Typing sound packs
 

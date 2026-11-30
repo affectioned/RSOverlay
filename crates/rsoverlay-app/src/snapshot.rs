@@ -38,6 +38,19 @@ pub fn settings_cards(dir: &Path, config: &rsoverlay_core::Config) -> Result<()>
     if let Ok(state) = std::env::var("RSO_XSO_DEMO") {
         dev.xso.demo(&state);
     }
+    // RSO_CARDS_DEMO=1: apps that sent notifications, a per-app sound and
+    // Discord's mute key filled in, to look at those cards populated.
+    if std::env::var_os("RSO_CARDS_DEMO").is_some() {
+        for app in ["VRCX", "Chatty", "Discord"] {
+            dev.push_notification(rsoverlay_notify::Notification { title: "hi".into(), source_app: app.into(), ..Default::default() });
+        }
+        dev.notif.muted = vec!["Chatty".into()];
+        dev.notif.app_sounds.insert("VRCX".into(), "none".into());
+        dev.notif.app_sounds.insert("Discord".into(), "builtin".into());
+        dev.mic_cfg.discord_mute = true;
+        dev.mic_cfg.discord_keys = "ctrl+shift+f13".into();
+        let _ = dev.take_sounds();
+    }
     let points = egui::vec2(SIZE.0 as f32, SIZE.1 as f32) / PPP;
     let mut time = 0.0;
     for index in 0.. {

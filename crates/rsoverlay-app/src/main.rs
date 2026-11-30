@@ -18,6 +18,7 @@
 mod mirror_source;
 mod device_icons;
 mod dictation;
+mod discord_mute;
 mod preview;
 mod preview_dev;
 mod preview_mock;

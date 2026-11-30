@@ -3500,7 +3500,7 @@ mod imp {
                 }
             }
             crate::preview::play_alert_sounds(&mut dev_view);
-            for e in crate::preview::play_mic_cues(&mut dev_view) {
+            for e in crate::preview::play_mic_cues(&mut dev_view, injector.as_ref().map(|i| i as &dyn crate::discord_mute::KeySender)) {
                 // A press of the binding ticks the hand that pressed it
                 // (a wrist click already gets the usual click tick).
                 if let (rsoverlay_audio::micmute::Cause::Input, Some(h), Some(i)) = (e.cause, mic_changed, &input) {

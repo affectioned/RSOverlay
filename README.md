@@ -136,6 +136,8 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
 - Voice typing still works with the mic muted: it opens the mic while you
   dictate and mutes it again (switch that off in Settings › Microphone and
   it asks you to unmute first)
+- Optional: also press Discord's own mute key, so Discord shows its red
+  mute (off by default; see "Discord's mute key" below)
 - Switch the Windows default output (headset, speakers) and microphone from
   the Volume card (Audio page and the Volume widget), without taking the
   headset off. It follows the SteamVR audio settings, see
@@ -183,6 +185,9 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
   optionally your music), switched on / off live in Settings › Discord
 - Custom sounds for typing and every alert: drop in your own WAVs
   ([how-to](docs/SOUNDS.md))
+- A sound per app: each app that sends notifications can follow the
+  default sounds, be silent (toast, no sound) or play its own (Settings ›
+  Notifications). Mute, in the history, hides that app's toasts too
 - Accessibility: VR text size, pointer size, reduce motion, laser
   visibility, cursor smoothing, scroll speed
 
@@ -211,6 +216,31 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
 Change any of these in SteamVR › Settings › Controllers › Manage Controller
 Bindings › RSOverlay. The mic mute / push-to-talk action ships unbound:
 bind it there (or Settings › Microphone › Controller bindings).
+
+### Discord's mute key
+
+Settings › Microphone › **Also press Discord's mute key** (off by default).
+Discord has no mute key of its own: in Discord open User Settings ›
+Keybinds, add **Toggle Mute**, record a combination nothing else uses (F13
+to F24 are safe), then type the same one into RSOverlay (`ctrl+shift+f13`,
+same spelling as macros). From then on, when you mute or unmute with the
+Mic button or the SteamVR binding, RSOverlay presses that combination too,
+and Discord shows its red mute.
+
+- **Toggle:** one press for each mute and each unmute.
+- **Hold to talk / Hold to mute:** one press when you press the binding and
+  one when you release it, so Discord follows the mic. A click on the Mic
+  button is one press.
+- **Never pressed** for changes that didn't come from you: a mute done in
+  Windows or with a headset button, a new default microphone, voice typing
+  opening the mic, or RSOverlay putting the mic back when it starts or
+  closes.
+- Your Windows mic is muted either way; Discord's mute only changes its icon
+  and what the others in the call see. RSOverlay **can't read Discord's
+  state**. If you click Discord's own mute by hand the two are out of step
+  (the key toggles), and one more mute / unmute puts them right.
+- The key is also sent to whatever has focus, the game included, so pick a
+  combination it ignores.
 
 ### Audio devices and SteamVR
 
