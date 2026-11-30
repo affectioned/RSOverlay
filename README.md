@@ -40,14 +40,12 @@ with mock window contents. See [docs/store](docs/store/README.md).</sub>
    choose? Turn off **Install updates automatically** and click **Install
    update** when it suits you.
 
-## Why
+## Why RSOverlay
 
-The popular overlays are built on Unity, Mono and Chromium, and pay for it
-in RAM and CPU. RSOverlay is one native Rust binary: `wgpu` on DX12, GPU-to-GPU
-capture (no frame ever goes through the CPU), and `egui` for the UI. Panels
-you aren't looking at drop to ~5 fps, and hidden ones cost nothing.
-Settings › **RSOverlay performance** measures its own CPU, RAM, VRAM and
-frame time live, so you can check the claim yourself.
+The best-known overlays are paid and closed source, and built on game engines or web tech that take RAM and CPU your game could use. I wanted an overlay I could trust and fix myself, that stays out of the frame budget, and that anyone can use for free.
+
+RSOverlay is one native Rust program: GPU-to-GPU capture (no frame goes through the CPU), panels you aren't looking at drop to about 5 fps, and it shows its own CPU, RAM and GPU use so you can check that yourself. Coming from XSOverlay, it imports your settings and button binds.
+
 
 ## Features
 
