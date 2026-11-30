@@ -199,6 +199,11 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
   accent) and the controller bindings you picked in SteamVR, after one
   click and a backup. It only reads XSOverlay's files; it is offered once
   when they are found and can be run again any time
+- New to VR overlays? A first-run tutorial in VR walks through pointing,
+  your wrist, windows, moving panels and the keyboard in six short steps,
+  with your controller's own button names. It shows once, only on a brand-new
+  install (not if you import from XSOverlay), and Skip tutorial ends it any
+  time. Settings › Help shows it again
 - Registers itself as a SteamVR overlay app: starts with SteamVR (toggle in
   SteamVR › Startup) and exits with it
 

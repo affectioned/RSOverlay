@@ -25,6 +25,7 @@ pub mod search;
 pub mod shell;
 pub mod system;
 pub mod theme;
+pub mod tutorial;
 pub mod updates;
 pub mod views;
 pub mod volume;

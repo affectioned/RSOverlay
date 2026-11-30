@@ -36,6 +36,10 @@ dropped frames on, made-up numbers) and `keyboard-favs` (the keyboard with
 its favourites list open). The expanded wrist and the dashboard's PC
 performance card show the same made-up session numbers.
 
+Extra scenes for the first-run tutorial (not in the store set): `tutorial-1`
+to `tutorial-6`, the card on that step with what the step is about around it
+(a window, the wrist, the keyboard, the dashboard). The laser rests on Next.
+
 Extra scenes for checking the audio features (not in the store set):
 `wrist-muted` (the Mic button muted), `audio` and `audio-outputs` (the
 Volume card with the device pickers, made-up devices; the second with the

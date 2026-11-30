@@ -11,7 +11,7 @@ scratch against public Windows / OpenVR APIs.
 
 ---
 
-## What's shipped (M0 → M84)
+## What's shipped (M0 → M85)
 
 Last reviewed 2026-11-26. Parity detail lives in
 [XSO_PARITY.md](XSO_PARITY.md).
@@ -137,6 +137,21 @@ Last reviewed 2026-11-26. Parity detail lives in
   headset-side changes, voice typing, device changes or the start / exit
   restores. Discord's state can't be read, so a hand-clicked Discord mute
   puts the two out of step until the next change.
+- **M85:** first-run tutorial: a small floating card in VR (six steps, Back /
+  Next, "Skip tutorial" always there, "n of 6") for a brand-new install only.
+  "Brand new" = no `config.toml` at start (`Config::load_first_run` sets
+  `[tutorial] pending = true`); existing configs lack the field and never see
+  it, and an XSOverlay import clears it. Finishing or skipping clears
+  `pending`; quitting half way shows it again next start. Settings › Help ›
+  Show the tutorial again starts it. Steps move on by themselves when the
+  thing happens (laser on the wrist, a window added, a panel grabbed, the
+  keyboard opened); Next always works. Button names (grip, thumbstick /
+  trackpad, the dashboard double-press) come from SteamVR's controller type
+  matching the shipped binding files; other types (Steam Frame) get generic
+  words. The card is its own overlay that exists only while the tutorial
+  runs, takes the laser when it is the nearest panel, and comes back in
+  front of you if you turn away. Preview: `--vr-preview --scene tutorial-1`
+  to `tutorial-6`.
 
 ## XSOverlay parity: remaining gaps
 

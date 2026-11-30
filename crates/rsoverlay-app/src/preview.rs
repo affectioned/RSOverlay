@@ -227,6 +227,15 @@ pub fn seed_dev_view(
     dev.updates.prefs = cfg.updates.migrated(rsoverlay_core::update::CURRENT);
     dev.gamepad = cfg.gamepad.clone();
     dev.xso.offered = cfg.imports.xso_offered;
+    // The first-run tutorial: only changes when the config disagrees with
+    // what's showing (a hot reload mid-walkthrough keeps its step).
+    if cfg.tutorial.pending != dev.tutorial.is_active() {
+        if cfg.tutorial.pending {
+            dev.tutorial.start();
+        } else {
+            dev.tutorial.finish();
+        }
+    }
     if test.show_keyboard {
         dev.show_keyboard = true;
     }
@@ -438,6 +447,7 @@ pub fn config_from_dev_view(
     out.updates = dev.updates.prefs.clone();
     out.gamepad = dev.gamepad.clone();
     out.imports.xso_offered = dev.xso.offered;
+    out.tutorial.pending = dev.tutorial.is_active();
     let [n, w, e, b] = dev.notif.sounds.clone();
     out.notifications = rsoverlay_core::config::NotificationsCfg {
         size_m: dev.notif.size_m,
@@ -518,6 +528,15 @@ pub fn xso_startup(dev: &mut rsoverlay_ui::views::DevView) {
     }
 }
 
+/// The settings an import starts from: what's live now. Someone who
+/// imports from XSOverlay already knows this kind of overlay, so the
+/// first-run tutorial is off from here on.
+fn config_before_import(dev: &rsoverlay_ui::views::DevView, base: &rsoverlay_core::Config) -> rsoverlay_core::Config {
+    let mut cfg = config_from_dev_view(dev, base);
+    cfg.tutorial.pending = false;
+    cfg
+}
+
 /// Carry out what the Import card asked for. Both shells call this once a
 /// frame. An import saves the current settings first (the backup), applies
 /// the result to the running UI, and writes the bindings next to the
@@ -544,7 +563,7 @@ pub fn handle_xso_import(dev: &mut rsoverlay_ui::views::DevView, base: &rsoverla
                 dev.xso.state = State::Failed("XSOverlay's files aren't there any more".into());
                 return;
             }
-            let mut cfg = config_from_dev_view(dev, base);
+            let mut cfg = config_before_import(dev, base);
             // What's on disk now is what the backup keeps.
             persister.tick(&cfg);
             persister.flush();
@@ -1662,6 +1681,7 @@ mod config_roundtrip_tests {
         };
         c.gamepad = rsoverlay_core::config::GamepadCfg { enabled: true, dashboard: 0x0030, recenter: 0, keyboard: 0x1000 };
         c.imports.xso_offered = true;
+        c.tutorial.pending = true;
         c.macros = Macros(vec![Macro { label: "Mute".into(), keys: "ctrl+m".into() }]);
         c
     }
@@ -1834,6 +1854,71 @@ muted_apps = [\"VRCX\"]
         let mut again = DevView::default();
         seed_dev_view(&mut again, &saved, &TestHooks::default());
         assert!(again.xso.offered);
+    }
+
+    #[test]
+    fn tutorial_shows_for_a_fresh_install_only_and_stays_done() {
+        let dir = std::env::temp_dir().join(format!("rso-tutorial-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let _ = std::fs::remove_file(&path);
+        // A new install: no config file.
+        let fresh = rsoverlay_core::Config::load_first_run(&path).unwrap();
+        let mut dev = DevView::default();
+        seed_dev_view(&mut dev, &fresh, &TestHooks::default());
+        assert!(dev.tutorial.is_active());
+        // Quit half way (nothing saved yet): the next start offers it again.
+        assert!(rsoverlay_core::Config::load_first_run(&path).unwrap().tutorial.pending);
+        // Finishing it (or skipping, same thing) is saved...
+        let mut persister = ConfigPersister::new(path.clone(), fresh.clone());
+        dev.tutorial.next();
+        persister.tick(&config_from_dev_view(&dev, &fresh));
+        dev.tutorial.finish();
+        let done = config_from_dev_view(&dev, &fresh);
+        assert!(!done.tutorial.pending);
+        persister.tick(&done);
+        persister.flush();
+        // ...so a later start doesn't show it.
+        let later = rsoverlay_core::Config::load_first_run(&path).unwrap();
+        let mut dev2 = DevView::default();
+        seed_dev_view(&mut dev2, &later, &TestHooks::default());
+        assert!(!dev2.tutorial.is_active());
+        // "Show the tutorial again" is saved too, and a hot reload that
+        // changes nothing doesn't restart a walkthrough in progress.
+        dev2.tutorial.start();
+        dev2.tutorial.next();
+        let again = config_from_dev_view(&dev2, &later);
+        assert!(again.tutorial.pending);
+        seed_dev_view(&mut dev2, &again, &TestHooks::default());
+        assert_eq!(dev2.tutorial.step(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tutorial_is_never_shown_to_existing_configs_or_xso_importers() {
+        // A config from before the tutorial existed.
+        let old: rsoverlay_core::Config = toml::from_str("[vr]
+left_handed = true
+").unwrap();
+        let mut dev = DevView::default();
+        seed_dev_view(&mut dev, &old, &TestHooks::default());
+        assert!(!dev.tutorial.is_active());
+        // A new user who then imports from XSOverlay: the import's own
+        // starting config has it off, and applying the result stops it.
+        let mut dev = DevView::default();
+        seed_dev_view(&mut dev, &fresh_config(), &TestHooks::default());
+        assert!(dev.tutorial.is_active());
+        let before = config_before_import(&dev, &fresh_config());
+        assert!(!before.tutorial.pending);
+        seed_dev_view(&mut dev, &before, &TestHooks::default());
+        assert!(!dev.tutorial.is_active());
+        assert!(!config_from_dev_view(&dev, &before).tutorial.pending);
+    }
+
+    fn fresh_config() -> rsoverlay_core::Config {
+        let mut c = rsoverlay_core::Config::default();
+        c.tutorial.pending = true;
+        c
     }
 
     #[test]

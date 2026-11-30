@@ -359,10 +359,11 @@ fn run_main() -> Result<()> {
     }
 
     // Load persistent config (accent / placement / toggles). Missing
-    // file → defaults. Malformed file → log and fall back so a corrupt
-    // config can never brick launch.
+    // file → defaults, plus the first-run tutorial (a brand-new install).
+    // Malformed file → log and fall back so a corrupt config can never
+    // brick launch.
     let config_path = rsoverlay_core::Config::default_path();
-    let config = match rsoverlay_core::Config::load(&config_path) {
+    let config = match rsoverlay_core::Config::load_first_run(&config_path) {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!("config load failed, using defaults: {e:#}");

@@ -358,6 +358,8 @@ pub struct DevView {
     pub updates: crate::updates::Updates,
     /// Settings › Import from XSOverlay.
     pub xso: crate::xso_import::XsoImport,
+    /// The first-run walkthrough (VR); Settings > Help starts it again.
+    pub tutorial: crate::tutorial::Tutorial,
     /// SteamVR frame stats (VR shell only; `None` on the desktop).
     pub vr_perf: Option<rsoverlay_core::perf::VrPerf>,
     /// Session stats (VR shell only): cable turns, distance walked,
@@ -544,6 +546,7 @@ impl Default for DevView {
             session_reset: false,
             updates: Default::default(),
             xso: Default::default(),
+            tutorial: Default::default(),
             focus_mode: false,
             windows_up: false,
             kb_hidden_with_windows: false,
@@ -1180,23 +1183,27 @@ impl DevView {
                         Some("import")
                     }
                     15 => {
+                        help_card(ui, &mut self.tutorial, accent);
+                        Some("help")
+                    }
+                    16 => {
                         discord_card(ui, &mut self.discord_presence, &mut self.discord, accent);
                         Some("discord")
                     }
-                    16 => {
+                    17 => {
                         let snap = self.system.snapshot();
                         performance_card(ui, snap.as_ref(), self.frame_ms, &self.frame_ms_hist, self.last_fps, self.notifications_received, accent);
                         Some("stats")
                     }
-                    17 => {
+                    18 => {
                         placement_card(ui, &mut self.placement, accent);
                         Some("placement")
                     }
-                    18 => {
+                    19 => {
                         let _ = admin_card(ui, &mut self.run_as_admin, self.elevated, accent);
                         Some("administrator")
                     }
-                    19 => {
+                    20 => {
                         let _ = reset_card(ui, &mut self.reset_armed_at);
                         Some("reset")
                     }
@@ -1658,6 +1665,8 @@ impl DevView {
                     r.add_space(theme::GUTTER);
                     self.xso.card(r, accent);
                     r.add_space(theme::GUTTER);
+                    help_card(r, &mut self.tutorial, accent);
+                    r.add_space(theme::GUTTER);
                     discord_card(r, &mut self.discord_presence, &mut self.discord, accent);
                     r.add_space(theme::GUTTER);
                     let snap = self.system.snapshot();
@@ -1686,6 +1695,22 @@ impl DevView {
             }
         }
     }
+}
+
+/// Settings > Help: bring the first-run tutorial back.
+fn help_card(ui: &mut egui::Ui, tutorial: &mut crate::tutorial::Tutorial, accent: egui::Color32) {
+    theme::card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_header(ui, icons::CONTROLLER, "Help", accent);
+        ui.add_space(6.0);
+        ui.label(theme::body_muted("A short walkthrough in VR: pointing, your wrist, windows, moving panels and the keyboard."));
+        ui.add_space(6.0);
+        if tutorial.is_active() {
+            ui.label(egui::RichText::new("It's waiting in VR now.").size(theme::SIZE_CAPTION + 1.0).color(accent));
+        } else if ui.add(egui::Button::new(egui::RichText::new("Show the tutorial again").color(accent)).min_size(egui::vec2(ui.available_width(), 36.0))).clicked() {
+            tutorial.start();
+        }
+    });
 }
 
 /// Returns true when "Restart as admin now" is clicked.

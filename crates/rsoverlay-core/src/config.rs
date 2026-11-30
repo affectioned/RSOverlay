@@ -31,6 +31,8 @@ pub struct Config {
     pub mic: MicCfg,
     /// Saved keyboard set-ups (the star on the keyboard bar).
     pub kb_favourites: crate::kbfav::KbFavourites,
+    /// The first-run walkthrough in VR.
+    pub tutorial: TutorialCfg,
     /// Virtual StreamDeck buttons. Serialized as `[[macros]]` tables.
     /// Must stay the last field: TOML arrays of tables have to follow
     /// every plain table in the document.
@@ -365,6 +367,16 @@ pub struct ImportsCfg {
     /// XSOverlay's files were found and the import offered once (a
     /// notification); never offered again on its own.
     pub xso_offered: bool,
+}
+
+/// The first-run tutorial. It is only ever pending for a brand-new
+/// install (no config file at start), or after "Show the tutorial again"
+/// in Settings; finishing or skipping it clears the flag. Existing
+/// configs don't have the field, so their owners never see it by itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TutorialCfg {
+    pub pending: bool,
 }
 
 /// Gamepad shortcuts: XInput button chords (bit masks, 0 = unset).
@@ -752,6 +764,16 @@ impl Config {
         Ok(cfg)
     }
 
+    /// Like [`Config::load`], and marks the tutorial pending when there
+    /// was no config file at all: this is the first start of a fresh
+    /// install. (A config that exists, however old, never gets it.)
+    pub fn load_first_run(path: &Path) -> Result<Self> {
+        let fresh = !path.exists();
+        let mut cfg = Self::load(path)?;
+        cfg.tutorial.pending = fresh;
+        Ok(cfg)
+    }
+
     pub fn default_path() -> PathBuf {
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
@@ -788,6 +810,33 @@ mod tests {
         assert!(text.contains("[[macros]]"));
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.macros, cfg.macros);
+    }
+
+    #[test]
+    fn tutorial_is_for_fresh_installs_only() {
+        let dir = std::env::temp_dir().join(format!("rso-tut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let _ = std::fs::remove_file(&path);
+        // No file: a new user.
+        assert!(Config::load_first_run(&path).unwrap().tutorial.pending);
+        // A config from before the tutorial existed: never shown.
+        std::fs::write(&path, "[appearance]
+accent_hex = \"#ffffff\"
+").unwrap();
+        assert!(!Config::load_first_run(&path).unwrap().tutorial.pending);
+        // Saved while pending, it stays pending until finished.
+        let mut c = Config::default();
+        c.tutorial.pending = true;
+        c.save(&path).unwrap();
+        assert!(Config::load(&path).unwrap().tutorial.pending);
+        c.tutorial.pending = false;
+        c.save(&path).unwrap();
+        assert!(!Config::load_first_run(&path).unwrap().tutorial.pending);
+        // A config that won't parse is not "fresh" either (load fails).
+        std::fs::write(&path, "not [ toml").unwrap();
+        assert!(Config::load_first_run(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

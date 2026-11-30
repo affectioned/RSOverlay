@@ -62,6 +62,7 @@ const WRIST: PanelSize = PanelSize { tex: (1200, 1300), ppp: 2.0 };
 const WIN: PanelSize = PanelSize { tex: (1920, 1200), ppp: 1.5 };
 const WID: PanelSize = PanelSize { tex: (1200, 1000), ppp: 2.0 };
 const KB: PanelSize = PanelSize { tex: (2048, 800), ppp: 2.0 };
+const TUTORIAL: PanelSize = PanelSize { tex: (800, 540), ppp: 2.0 };
 const BEAM_TEX: (u32, u32) = (256, 16);
 const BEAM_THICKNESS_M: f32 = 0.0035;
 
@@ -78,6 +79,8 @@ enum Content {
     Keyboard,
     Widgets(Vec<WidgetKind>),
     Window(MockApp),
+    /// The first-run card, on this step (1-based).
+    Tutorial(u8),
 }
 
 /// One panel in a preset: what it shows, where it is, and where the
@@ -112,6 +115,9 @@ enum Preset {
     /// Window edge resize handle: hovered / being dragged (not in `ALL`).
     Resize,
     ResizeDrag,
+    /// The first-run tutorial card on step 1-6 (`--scene tutorial-3`), with
+    /// what that step is about around it (not in `ALL`).
+    Tutorial(u8),
 }
 
 impl Preset {
@@ -131,6 +137,10 @@ impl Preset {
             "audio-outputs" => Self::AudioOutputs,
             "resize" => Self::Resize,
             "resize-drag" => Self::ResizeDrag,
+            t if t.starts_with("tutorial") => {
+                let step = t.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(1);
+                Self::Tutorial(step.clamp(1, rsoverlay_ui::tutorial::STEPS as u8))
+            }
             _ => Self::Dashboard,
         }
     }
@@ -150,6 +160,7 @@ impl Preset {
             Self::AudioOutputs => "audio-outputs",
             Self::Resize => "resize",
             Self::ResizeDrag => "resize-drag",
+            Self::Tutorial(_) => "tutorial",
         }
     }
 
@@ -165,6 +176,8 @@ impl Preset {
             Self::WristExpanded | Self::WristMuted | Self::WristSession => (-0.42, -0.70, 0.17),
             Self::KeyboardFavs => (0.0, -0.46, -0.55),
             Self::Audio | Self::AudioOutputs => (-0.0, -0.16, -0.18),
+            Self::Tutorial(2) => (-0.10, -0.45, -0.25),
+            Self::Tutorial(_) => (0.08, -0.22, -0.28),
         }
     }
 
@@ -202,6 +215,18 @@ impl Preset {
             laser,
             edge: None,
         };
+        // The tutorial card where the VR shell puts it: ahead, a little to
+        // the right and below eye level. The laser rests on Next, unless the
+        // step shows something else being pointed at.
+        let card = |step: u8, laser: Option<(f32, f32)>| Spec {
+            content: Content::Tutorial(step),
+            size: TUTORIAL,
+            width_m: 0.5,
+            pose: face_head(arc(18.0, 0.8, 1.50)),
+            laser,
+            edge: None,
+        };
+        const NEXT: Option<(f32, f32)> = Some((0.81, 0.87));
         match self {
             // A workday in VR: code front and centre, notes and a
             // terminal either side, keyboard under hand.
@@ -230,6 +255,19 @@ impl Preset {
                 widget(vec![WidgetKind::System, WidgetKind::NowPlaying], -40.0, 0.75, 1.52),
                 dash(Page::Home, 0.0, 0.72, 1.48, Some((0.07, 0.27))),
             ],
+            Self::Tutorial(step) => match step {
+                1 => vec![card(1, NEXT)],
+                // Looking down at the wrist; the laser on More.
+                2 => vec![card(2, None), wrist(false, Vec3::new(-0.30, 1.28, -0.40), Some((0.90, 0.07)))],
+                3 => vec![card(3, NEXT), window(MockApp::Editor, -24.0, 1.0, 1.55, 0.7, None)],
+                4 => {
+                    let mut editor = window(MockApp::Editor, -22.0, 1.0, 1.55, 0.8, Some((0.99, 0.04)));
+                    editor.edge = Some((1, 1, false));
+                    vec![editor, card(4, None)]
+                }
+                5 => vec![card(5, NEXT), keyboard(arc(-6.0, 0.48, 1.16), None)],
+                _ => vec![card(6, NEXT), dash(Page::Home, -42.0, 0.72, 1.48, None)],
+            },
             Self::Resize | Self::ResizeDrag => {
                 let drag = self == Self::ResizeDrag;
                 let mut editor = window(MockApp::Editor, 0.0, 1.05, 1.60, if drag { 1.15 } else { 0.9 }, Some(if drag { (1.0, 0.0) } else { (0.99, 0.04) }));
@@ -487,6 +525,16 @@ pub fn run(
                             Content::Wrist { expanded } => {
                                 dev_view.wrist_expanded = expanded;
                                 let _ = dev_view.wrist_ui(ctx);
+                            }
+                            Content::Tutorial(step) => {
+                                let mut t = rsoverlay_ui::tutorial::Tutorial::default();
+                                t.start();
+                                for _ in 1..step {
+                                    t.next();
+                                }
+                                t.controller = rsoverlay_ui::tutorial::Controller::Index;
+                                t.wrist_side = "left";
+                                t.ui(ctx, accent);
                             }
                             Content::Keyboard => {
                                 let hands = [(Hand::Right, cursor, 0.0)];

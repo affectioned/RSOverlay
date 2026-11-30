@@ -159,6 +159,10 @@ mod imp {
     /// Notification toasts: 600 × 400 pt at 2 texels/pt, head-locked.
     const TOAST_TEX: (u32, u32) = (1200, 800);
     const TOAST_PPP: f32 = 2.0;
+    /// First-run tutorial card: 400 × 270 pt at 2 texels/pt, 50 cm wide.
+    const TUTORIAL_TEX: (u32, u32) = (800, 540);
+    const TUTORIAL_PPP: f32 = 2.0;
+    const TUTORIAL_WIDTH_M: f32 = 0.50;
     /// VR keyboard: 1024 × 400 pt at 2 texels/pt, 75 cm wide, summoned
     /// 45 cm ahead and 40 cm below eye line, tilted up toward you.
     const KB_TEX: (u32, u32) = (2048, 800);
@@ -464,6 +468,153 @@ mod imp {
             overlay.hide(self.handle).ok();
             overlay.clear_texture(self.handle).ok();
             overlay.destroy(self.handle).ok();
+        }
+    }
+
+    /// The first-run tutorial's card: its own small panel, made when the
+    /// tutorial starts and destroyed when it ends, so once it's done
+    /// nothing exists or runs for it.
+    #[derive(Default)]
+    struct TutorialShell {
+        panel: Option<VrPanel>,
+        pose: Option<Affine3A>,
+        /// When the card first fell out of your sight.
+        lost_since: Option<f64>,
+        /// What the card was last drawn for (step, controller, wrist side).
+        drawn: Option<(usize, rsoverlay_ui::tutorial::Controller, &'static str)>,
+        type_check: Option<Instant>,
+        /// Making the panel failed: don't retry every frame.
+        failed: bool,
+    }
+
+    impl TutorialShell {
+        /// Where a controller's laser is on the card, if it is: (uv, distance).
+        fn hit(&self, overlay: &rsoverlay_openvr::Overlay<'_>, c: &rsoverlay_openvr::Controller) -> Option<([f32; 2], f32)> {
+            let p = self.panel.as_ref().filter(|p| p.interactive())?;
+            let (uv, d) = overlay.intersect(p.handle, c.origin, c.dir)?;
+            let uv = fix_square_uv(uv, (p.points.x, p.points.y))?;
+            let pt = LaserInput::uv_to_points(uv, p.points);
+            hit_allowed(&p.hits, (pt.x, pt.y)).then_some((uv, d))
+        }
+
+        /// One frame while the tutorial runs (a no-op once it's over).
+        /// `hits` is `self.hit` per hand from the laser routing. Returns the
+        /// hand that should get a click tick.
+        #[allow(clippy::too_many_arguments)]
+        fn frame(
+            &mut self,
+            overlay: &rsoverlay_openvr::Overlay<'_>,
+            gpu: &GpuCtx,
+            dev_view: &mut DevView,
+            hmd: Option<&HmdMatrix34_t>,
+            controllers: &[rsoverlay_openvr::Controller],
+            system: Option<&rsoverlay_openvr::System<'_>>,
+            wrist_on: Hand,
+            hits: &[Option<([f32; 2], f32)>; 2],
+            signals: rsoverlay_ui::tutorial::Signals,
+            hidden: bool,
+            time: f64,
+            dt: f32,
+        ) -> Option<laser::Hand> {
+            if !dev_view.tutorial.is_active() {
+                if let Some(p) = self.panel.take() {
+                    p.destroy(overlay);
+                    *self = Self::default();
+                    info!("first-run tutorial over");
+                }
+                return None;
+            }
+            let h = to_affine(hmd?);
+            if self.panel.is_none() {
+                if self.failed {
+                    return None;
+                }
+                match VrPanel::new(overlay, gpu, "rsoverlay.tutorial", "RSOverlay Tutorial", TUTORIAL_TEX, TUTORIAL_PPP, TUTORIAL_WIDTH_M, 0.0) {
+                    Ok(p) => {
+                        let _ = overlay.set_sort_order(p.handle, 70);
+                        self.panel = Some(p);
+                        info!("first-run tutorial shown");
+                    }
+                    Err(e) => {
+                        warn!("tutorial panel: {e:#}");
+                        self.failed = true;
+                        return None;
+                    }
+                }
+            }
+            // Button names for the laser hand's controller; the wrist side.
+            dev_view.tutorial.wrist_side = if wrist_on == Hand::Left { "left" } else { "right" };
+            if self.type_check.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                self.type_check = Some(Instant::now());
+                let pointing = controllers.iter().find(|c| c.hand != wrist_on).or(controllers.first());
+                if let Some(kind) = pointing.zip(system).and_then(|(c, s)| s.controller_type(c.index)) {
+                    let c = rsoverlay_ui::tutorial::Controller::from_type(&kind);
+                    if c != dev_view.tutorial.controller {
+                        info!("tutorial: controller type {kind:?} -> {c:?}");
+                        dev_view.tutorial.controller = c;
+                    }
+                }
+            }
+            if dev_view.tutorial.update(signals) && !dev_view.tutorial.is_active() {
+                return None;
+            }
+            let p = self.panel.as_mut()?;
+            // Placement: first time, and again when you've turned away for a moment.
+            let place = match self.pose {
+                None => true,
+                Some(card) => {
+                    if tutorial_in_sight(&h, &card, TUTORIAL_SIGHT_DEG) {
+                        self.lost_since = None;
+                        false
+                    } else {
+                        time - *self.lost_since.get_or_insert(time) > TUTORIAL_LOST_S
+                    }
+                }
+            };
+            if place {
+                let pose = tutorial_pose(&h);
+                self.pose = Some(pose);
+                self.lost_since = None;
+                if let Err(e) = overlay.set_transform_absolute(p.handle, &from_affine(&pose)) {
+                    warn!("place tutorial: {e:#}");
+                }
+            }
+            p.set_render_scale(gpu, dev_view.vr_render_scale);
+            p.set_visible(overlay, !hidden);
+            p.fade = 1.0;
+            p.apply_tint(overlay, dev_view.overlay_tint());
+            let samples: Vec<HandSample> = controllers
+                .iter()
+                .map(|c| {
+                    let s = hand_slot(c.hand);
+                    HandSample {
+                        hand: if c.hand == Hand::Left { laser::Hand::Left } else { laser::Hand::Right },
+                        hit: hits[s].map(|(uv, _)| LaserInput::uv_to_points(uv, p.points)),
+                        trigger: c.trigger,
+                        stick_x: 0.0,
+                        stick_y: 0.0,
+                        button: egui::PointerButton::Primary,
+                    }
+                })
+                .collect();
+            let lf = p.laser.update(&samples, dt);
+            let key = (dev_view.tutorial.step(), dev_view.tutorial.controller, dev_view.tutorial.wrist_side);
+            if self.drawn != Some(key) {
+                p.last_render = f64::NEG_INFINITY;
+            }
+            let busy = !lf.events.is_empty() || sampled_busy(&samples);
+            if p.visible && p.due(time, busy) {
+                let accent = dev_view.effective_accent();
+                p.render(gpu, overlay, time, dt, lf.events, |ctx| dev_view.tutorial.ui(ctx, accent));
+                self.drawn = Some(key);
+            }
+            lf.haptic
+        }
+
+        fn destroy(&self, overlay: &rsoverlay_openvr::Overlay<'_>) {
+            if let Some(p) = &self.panel {
+                p.destroy(overlay);
+            }
         }
     }
 
@@ -1178,6 +1329,7 @@ mod imp {
         let mut toasts = VrPanel::new(&overlay, &gpu, "rsoverlay.toasts", "RSOverlay Notifications", TOAST_TEX, TOAST_PPP, 0.30, 0.0)?;
         let _ = overlay.set_sort_order(toasts.handle, 60);
         let mut toast_place: Option<(f32, f32, f32)> = None;
+        let mut tutorial = TutorialShell::default();
         dev_view.toasts_external = true;
         let sounds_dir = rsoverlay_core::config::sounds_dir();
         let mut prev_menu = false;
@@ -1469,6 +1621,8 @@ mod imp {
             // Per hand: nearest panel + hit distance (for grab start).
             let mut hand_hit: [Option<(usize, f32)>; 2] = [None, None];
             let mut hand_uv: [Option<[f32; 2]>; 2] = [None, None];
+            // The tutorial card, when a laser is on it (uv, distance).
+            let mut tut_hit: [Option<([f32; 2], f32)>; 2] = [None, None];
             for c in &controllers {
                 let hand = match c.hand {
                     Hand::Left => laser::Hand::Left,
@@ -1519,6 +1673,14 @@ mod imp {
                         if best.is_none_or(|b| hit_beats((i, d), (b.0, b.2))) {
                             best = Some((i, uv, d));
                         }
+                    }
+                }
+                // The tutorial card takes the laser when it's the nearest
+                // thing, so a click on it never reaches a panel behind it.
+                if let Some((uv, d)) = tutorial.hit(&overlay, c) {
+                    if best.is_none_or(|b| d <= b.2) {
+                        best = None;
+                        tut_hit[hand_slot(c.hand)] = Some((uv, d));
                     }
                 }
                 hand_hit[hand_slot(c.hand)] = best.map(|b| (b.0, b.2));
@@ -2173,7 +2335,7 @@ mod imp {
             // vr_logic::LaserAnim (alpha and size only).
             for s in 0..2 {
                 let c = controllers.iter().find(|c| hand_slot(c.hand) == s);
-                let hit = c.and(hand_hit[s]).filter(|_| dev_view.vr_show_lasers && !sf.engaged);
+                let hit = c.and(hand_hit[s].or(tut_hit[s].map(|(_, d)| (0, d)))).filter(|_| dev_view.vr_show_lasers && !sf.engaged);
                 let pressed = c.is_some_and(|c| c.trigger > 0.5);
                 let look = laser_anim[s].step(hit.is_some(), pressed, dt);
                 if let (Some(c), Some((_, len)), Some(e)) = (c, hit, eye) {
@@ -3406,6 +3568,27 @@ mod imp {
             }
 
             prof.mark("masks");
+            // ── First-run tutorial card (nothing here once it's over).
+            let tut_signals = rsoverlay_ui::tutorial::Signals {
+                pointed_at_wrist: hand_hit.iter().flatten().any(|(i, _)| *i == 0),
+                windows: wins.len(),
+                grabbing: grab.is_some(),
+                keyboard_open: dev_view.show_keyboard,
+            };
+            let tut_haptic = tutorial.frame(
+                &overlay,
+                &gpu,
+                &mut dev_view,
+                hmd.as_ref(),
+                &controllers,
+                system.as_ref(),
+                wrist_on,
+                &tut_hit,
+                tut_signals,
+                steamvr_menu,
+                time,
+                dt,
+            );
             // ── Haptic ticks for clicks on any panel. On SteamVR's laser
             // SteamVR plays them on whichever controller it's driving.
             let clicked = wf.haptic.is_some() || df.haptic.is_some() || !win_haptics.is_empty() || !kb_haptics.is_empty();
@@ -3420,7 +3603,7 @@ mod imp {
                 overlay.laser_haptic(h, 0.012, 0.35 * dev_view.pointer.haptics);
             }
             if let (Some(sys), None) = (&system, steam_panel) {
-                for h in [wf.haptic, df.haptic].into_iter().flatten().chain(win_haptics).chain(kb_haptics) {
+                for h in [wf.haptic, df.haptic].into_iter().flatten().chain(win_haptics).chain(kb_haptics).chain(tut_haptic) {
                     let want = match h {
                         laser::Hand::Left => Hand::Left,
                         laser::Hand::Right => Hand::Right,
@@ -3649,6 +3832,7 @@ mod imp {
         wrist.destroy(&overlay);
         dash.destroy(&overlay);
         toasts.destroy(&overlay);
+        tutorial.destroy(&overlay);
         info!("clean shutdown");
         Ok(())
     }

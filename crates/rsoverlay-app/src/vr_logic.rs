@@ -85,6 +85,32 @@ pub(crate) fn in_view(hmd: &Affine3A, panel: &Affine3A, clip_deg: f32) -> bool {
     gaze.dot(toward).clamp(-1.0, 1.0).acos().to_degrees() < clip_deg
 }
 
+/// First-run tutorial card: this far ahead, this far below eye level,
+/// this many degrees to the right of where you look (so it isn't in the
+/// way of what you open in front of you), facing you.
+pub(crate) const TUTORIAL_DISTANCE_M: f32 = 0.8;
+pub(crate) const TUTORIAL_DROP_M: f32 = -0.10;
+pub(crate) const TUTORIAL_YAW_DEG: f32 = 18.0;
+/// The card counts as out of sight beyond this angle from your gaze.
+pub(crate) const TUTORIAL_SIGHT_DEG: f32 = 55.0;
+/// ...for this long, then it comes back to you.
+pub(crate) const TUTORIAL_LOST_S: f64 = 1.2;
+
+pub(crate) fn tutorial_pose(hmd: &Affine3A) -> Affine3A {
+    let fwd = -hmd.matrix3.z_axis;
+    let flat = Vec3A::new(fwd.x, 0.0, fwd.z).try_normalize().unwrap_or(Vec3A::NEG_Z);
+    // Turn toward your right (clockwise seen from above).
+    let aim = Quat::from_rotation_y(-TUTORIAL_YAW_DEG.to_radians()) * flat;
+    face(hmd.translation + aim * TUTORIAL_DISTANCE_M + Vec3A::new(0.0, TUTORIAL_DROP_M, 0.0), hmd.translation)
+}
+
+/// Is the card within `cone_deg` of where you're looking?
+pub(crate) fn tutorial_in_sight(hmd: &Affine3A, card: &Affine3A, cone_deg: f32) -> bool {
+    let gaze = -hmd.matrix3.z_axis;
+    let to = (card.translation - hmd.translation).try_normalize().unwrap_or(Vec3A::NEG_Z);
+    gaze.dot(to).clamp(-1.0, 1.0).acos().to_degrees() < cone_deg
+}
+
 /// Upright pose at `pos` whose +Z (visible face) points at `eye`.
 /// No roll — panels stay level however you twist the controller.
 pub(crate) fn face(pos: Vec3A, eye: Vec3A) -> Affine3A {
@@ -963,6 +989,32 @@ mod sim {
     //! controller ray, stepped frame by frame through the same decisions
     //! the VR loop makes.
     use super::*;
+
+    #[test]
+    fn tutorial_card_sits_ahead_to_the_right_facing_you() {
+        let hmd = Affine3A::from_translation(glam::Vec3::new(0.5, 1.7, 0.2));
+        let p = tutorial_pose(&hmd);
+        let rel = p.translation - hmd.translation;
+        assert!((rel.length() - (TUTORIAL_DISTANCE_M.powi(2) + TUTORIAL_DROP_M.powi(2)).sqrt()).abs() < 1e-4);
+        assert!(rel.x > 0.1 && rel.z < -0.6, "to the right and ahead: {rel:?}");
+        assert!((rel.y - TUTORIAL_DROP_M).abs() < 1e-5);
+        assert!(p.matrix3.y_axis.y > 0.98 && p.matrix3.x_axis.y.abs() < 1e-5, "level, tipped up a few degrees toward the eyes");
+        // +Z (the visible side) points back at the eyes.
+        assert!(p.matrix3.z_axis.dot(-rel.normalize()) > 0.99);
+        // Looking along +X it is still to the right of the gaze (toward +Z).
+        let turned = Affine3A::from_rotation_y(-std::f32::consts::FRAC_PI_2);
+        let q = tutorial_pose(&turned);
+        assert!(q.translation.x > 0.5 && q.translation.z > 0.1, "{:?}", q.translation);
+    }
+
+    #[test]
+    fn tutorial_sight_cone() {
+        let hmd = Affine3A::from_translation(glam::Vec3::new(0.0, 1.7, 0.0));
+        let card = tutorial_pose(&hmd);
+        assert!(tutorial_in_sight(&hmd, &card, TUTORIAL_SIGHT_DEG));
+        let away = Affine3A::from_rotation_y(2.0) * hmd;
+        assert!(!tutorial_in_sight(&away, &card, TUTORIAL_SIGHT_DEG));
+    }
 
     #[test]
     fn edge_handles_sit_on_the_rim() {

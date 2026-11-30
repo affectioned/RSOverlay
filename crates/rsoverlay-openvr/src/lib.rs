@@ -907,6 +907,13 @@ impl<'a> System<'a> {
         (err == sys::ETrackedPropertyError_Success).then_some(v)
     }
 
+    /// A controller's SteamVR type (`knuckles`, `oculus_touch`,
+    /// `vive_controller`, `holographic_controller`, …): the same key the
+    /// binding files are named by.
+    pub fn controller_type(&self, i: u32) -> Option<String> {
+        self.string_prop(i, sys::Prop_ControllerType_String).filter(|s| !s.is_empty())
+    }
+
     /// A device's model name ("Knuckles Right", …), for logs.
     pub fn model_name(&self, i: u32) -> Option<String> {
         self.string_prop(i, sys::Prop_ModelNumber_String)
