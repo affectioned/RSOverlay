@@ -7,7 +7,12 @@
 //! snap back while the worker catches up.
 
 pub mod alerts;
+pub mod cues;
+pub mod devices;
 pub mod mic;
+pub mod micmute;
+#[cfg(windows)]
+pub mod policy;
 pub mod typing;
 
 use std::sync::mpsc;
@@ -66,6 +71,12 @@ impl Mixer {
             tracing::warn!("audio mixer thread failed to start: {e}");
         }
         Self { snapshot, tx }
+    }
+
+    /// A mixer with a made-up state and no worker (screenshots, tests):
+    /// commands only change the snapshot.
+    pub fn fixed(snapshot: Snapshot) -> Self {
+        Self { snapshot: Arc::new(Mutex::new(snapshot)), tx: mpsc::channel().0 }
     }
 
     pub fn snapshot(&self) -> Snapshot {

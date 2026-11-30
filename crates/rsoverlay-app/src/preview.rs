@@ -146,7 +146,13 @@ pub fn seed_dev_view(
             compact |= action_bit(WINDOWS_ACTION);
         }
     }
+    // Rev 4 adds the Mic button to the full toolbar, once. The compact
+    // wrist keeps what the user picked (Edit adds it).
+    if cfg.vr.wrist_actions_rev < 4 {
+        buttons |= 1 << rsoverlay_ui::wrist::compact::MIC_ACTION;
+    }
     dev.wrist_buttons = buttons;
+    dev.mic_cfg = cfg.mic.clone();
     dev.media_theme = cfg.vr.media_theme;
     dev.wrist_expanded = cfg.vr.wrist_expanded;
     dev.wrist_compact = compact;
@@ -190,6 +196,7 @@ pub fn seed_dev_view(
     dev.notif.muted = nc.muted_apps.clone();
     dev.notif.files = rsoverlay_audio::alerts::list_sound_files(&rsoverlay_core::config::sounds_dir());
     dev.vr_state = cfg.vr_state.clone();
+    dev.kb_favs = cfg.kb_favourites.clone().sanitized();
     dev.vr_wrist_scale = cfg.vr_state.wrist_scale();
     dev.kb_prefs.packs = rsoverlay_audio::typing::list_packs(&rsoverlay_core::config::sounds_dir());
     dev.elevated = rsoverlay_input::elevation::current_process_elevated();
@@ -323,6 +330,23 @@ pub fn play_alert_sounds(dev: &mut rsoverlay_ui::views::DevView) {
     }
 }
 
+/// Per frame, both shells: advance the system mic mute and play its
+/// sound for each change (not for voice typing's own open / close, which
+/// would chime at every dictation). Returns the changes, so the VR shell
+/// can add a haptic tick for a press of the binding.
+pub fn play_mic_cues(dev: &mut rsoverlay_ui::views::DevView) -> Vec<rsoverlay_audio::micmute::MicEvent> {
+    use rsoverlay_audio::micmute::Cause;
+    dev.tick_mic();
+    let events = dev.take_mic_events();
+    if dev.mic_cfg.sounds {
+        // Several in one frame: the last state is what you should hear.
+        if let Some(e) = events.iter().rev().find(|e| e.cause != Cause::Voice) {
+            rsoverlay_audio::cues::play_mic_cue(e.muted, dev.notif.volume);
+        }
+    }
+    events
+}
+
 pub fn config_from_dev_view(
     dev: &rsoverlay_ui::views::DevView,
     base: &rsoverlay_core::Config,
@@ -348,6 +372,7 @@ pub fn config_from_dev_view(
     out.appearance.show_battery = dev.show_battery;
     out.appearance.show_macros = dev.show_macros;
     out.appearance.show_volume = dev.show_volume;
+    out.mic = dev.mic_cfg.clone();
     out.appearance.show_system = dev.show_system;
     out.osc.battery_params = dev.battery_osc.enabled;
     out.vr = rsoverlay_core::config::VrCfg {
@@ -361,7 +386,7 @@ pub fn config_from_dev_view(
         cursor_smoothing: dev.cursor_smoothing,
         scroll_speed: dev.scroll_speed,
         wrist_buttons: dev.wrist_buttons,
-        wrist_actions_rev: 3,
+        wrist_actions_rev: 4,
         media_theme: dev.media_theme,
         wrist_expanded: dev.wrist_expanded,
         wrist_compact: dev.wrist_compact,
@@ -398,6 +423,7 @@ pub fn config_from_dev_view(
         size_keep: dev.vr_size_keep,
     };
     out.vr_state = dev.vr_state.clone();
+    out.kb_favourites = dev.kb_favs.clone();
     // Settings › VR › Wrist size, also when changed outside VR (only when
     // moved, so a saved width round-trips untouched).
     if (dev.vr_wrist_scale - dev.vr_state.wrist_scale()).abs() > 1e-3 {
@@ -910,6 +936,10 @@ pub fn run(
     );
     let mut dev_view = DevView::default();
     seed_dev_view(&mut dev_view, &app_config, &test);
+    // The desktop app drives the real mic mute too (not screenshots).
+    if test.screenshot.is_none() {
+        dev_view.mic_start();
+    }
     dev_view.updates.supported = crate::UPDATE_CHECKS;
     xso_startup(&mut dev_view);
     // Show saved VR layouts (read-only here; saving/loading happens in VR).
@@ -1036,6 +1066,7 @@ pub fn run(
                             }
                         }
                         play_alert_sounds(&mut dev_view);
+                        play_mic_cues(&mut dev_view);
 
                         // 0b. CPU path only: drain the latest captured frame
                         // (coalesce — only the newest matters) and upload it.
@@ -1649,7 +1680,8 @@ mod config_roundtrip_tests {
         let mut cfg: rsoverlay_core::Config = toml::from_str("[vr]\nwrist_buttons = 63\nwrist_actions_rev = 2\nwrist_compact = 15\n").unwrap();
         let mut dev = rsoverlay_ui::views::DevView::default();
         seed_dev_view(&mut dev, &cfg, &TestHooks::default());
-        assert_eq!(dev.wrist_buttons, 63 | 1 << WINDOWS_ACTION);
+        // (Rev 4 adds the Mic button on top, once.)
+        assert_eq!(dev.wrist_buttons, 63 | 1 << WINDOWS_ACTION | 1 << rsoverlay_ui::wrist::compact::MIC_ACTION);
         assert_eq!(dev.wrist_compact, 15 | action_bit(WINDOWS_ACTION));
         // No Dashboard on the compact wrist → no Windows there either.
         cfg.vr.wrist_compact = 0x7;
@@ -1657,11 +1689,49 @@ mod config_roundtrip_tests {
         assert_eq!(dev.wrist_compact, 0x7);
         // Saved at rev 3 without it (the user removed it): left alone.
         let saved = config_from_dev_view(&dev, &cfg);
-        assert_eq!(saved.vr.wrist_actions_rev, 3);
+        assert_eq!(saved.vr.wrist_actions_rev, 4);
         let mut removed = saved.clone();
         removed.vr.wrist_buttons = 63;
         seed_dev_view(&mut dev, &removed, &TestHooks::default());
         assert_eq!(dev.wrist_buttons, 63);
+    }
+
+    /// Rev 4: configs from before the Mic button get it once on the full
+    /// toolbar, never on the compact wrist; removing it later sticks, and
+    /// the mic settings survive a save / load.
+    #[test]
+    fn mic_button_is_added_once_to_the_full_toolbar() {
+        use rsoverlay_ui::wrist::compact::{action_bit, MIC_ACTION};
+        let mut cfg: rsoverlay_core::Config = toml::from_str("[vr]
+wrist_buttons = 319
+wrist_actions_rev = 3
+wrist_compact = 15
+").unwrap();
+        let mut dev = rsoverlay_ui::views::DevView::default();
+        seed_dev_view(&mut dev, &cfg, &TestHooks::default());
+        assert_eq!(dev.wrist_buttons, 319 | 1 << MIC_ACTION);
+        assert_eq!(dev.wrist_compact & action_bit(MIC_ACTION), 0, "the compact wrist stays as it was");
+        // A fresh config shows it by default.
+        let fresh = rsoverlay_core::Config::default();
+        seed_dev_view(&mut dev, &fresh, &TestHooks::default());
+        assert_ne!(dev.wrist_buttons & 1 << MIC_ACTION, 0);
+        // Saved at rev 4 without it: left alone.
+        cfg.vr.wrist_actions_rev = 4;
+        cfg.vr.wrist_buttons = 319;
+        seed_dev_view(&mut dev, &cfg, &TestHooks::default());
+        assert_eq!(dev.wrist_buttons, 319);
+        // Mic settings round-trip through the dev view.
+        let mut with_mic = rsoverlay_core::Config::default();
+        with_mic.mic.mode = rsoverlay_core::config::MicMode::HoldToTalk;
+        with_mic.mic.sounds = false;
+        with_mic.mic.voice_unmute = false;
+        seed_dev_view(&mut dev, &with_mic, &TestHooks::default());
+        assert_eq!(config_from_dev_view(&dev, &with_mic).mic, with_mic.mic);
+        let text = toml::to_string_pretty(&with_mic).unwrap();
+        assert!(text.contains("mode = \"hold_to_talk\""), "{text}");
+        assert_eq!(toml::from_str::<rsoverlay_core::Config>(&text).unwrap().mic, with_mic.mic);
+        // Off by default: Toggle mode, nothing to opt out of.
+        assert_eq!(rsoverlay_core::Config::default().mic.mode, rsoverlay_core::config::MicMode::Toggle);
     }
 
     /// Updates rev 1: an old config (test builds off, no auto install)
@@ -1729,6 +1799,31 @@ mod config_roundtrip_tests {
         let mut again = DevView::default();
         seed_dev_view(&mut again, &saved, &TestHooks::default());
         assert!(again.xso.offered);
+    }
+
+    #[test]
+    fn keyboard_favourites_survive_a_restart_and_old_configs_have_none() {
+        use rsoverlay_core::kbfav::{KbFavourite, KbSize};
+        let mut dev = DevView::default();
+        dev.kb_favs.add(KbFavourite { size: KbSize::Minimal, width: 1.1, opacity: 0.5, pinned: true, ..Default::default() });
+        dev.kb_favs.add(KbFavourite::default());
+        let saved = config_from_dev_view(&dev, &rsoverlay_core::Config::default());
+        let text = toml::to_string_pretty(&saved).unwrap();
+        let reloaded: rsoverlay_core::Config = toml::from_str(&text).unwrap();
+        let mut again = DevView::default();
+        seed_dev_view(&mut again, &reloaded, &TestHooks::default());
+        assert_eq!(again.kb_favs, dev.kb_favs);
+        assert!(!configs_equivalent(&saved, &rsoverlay_core::Config::default()));
+        // A config from before favourites existed.
+        let old: rsoverlay_core::Config = toml::from_str("[vr]\nleft_handed = true\n").unwrap();
+        let mut dev = DevView::default();
+        seed_dev_view(&mut dev, &old, &TestHooks::default());
+        assert!(dev.kb_favs.list.is_empty());
+        // A hand-edited file with too many favourites is trimmed on load.
+        let many = "[[kb_favourites.list]]\nwidth = 0.8\n".repeat(9);
+        let c: rsoverlay_core::Config = toml::from_str(&many).unwrap();
+        seed_dev_view(&mut dev, &c, &TestHooks::default());
+        assert_eq!(dev.kb_favs.list.len(), rsoverlay_core::kbfav::MAX_FAVOURITES);
     }
 
     #[test]

@@ -112,12 +112,41 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
 - A smartwatch on your wrist: pick what it shows (clock, media, batteries,
   layouts, status chips for VR fps, CPU/GPU, VRAM, RAM and alerts) and
   arrange it in VR
+- Session stats, as status chips you turn on (Settings › Wrist toolbar, or
+  Edit in VR): **cable turns** (how far you have physically turned since
+  RSOverlay started in VR, and which way, so wired headsets know which way
+  to untwist; hidden on wireless headsets), **distance walked**, and
+  **dropped and reprojected frames** from SteamVR. Hold one of these chips
+  to start over, or press Reset session stats in Settings. They ignore
+  playspace moves and recenters (they are measured in SteamVR's raw
+  tracking space), small jitter and tracking jumps. The same numbers sit on
+  the PC performance card
 - Every button is labelled; tooltips name the rest
+
+**Microphone and audio devices**
+- Mic mute on the wrist: one button mutes your Windows microphone itself,
+  so Discord, VRChat and everything else go silent at once. The icon is
+  crossed out and red while muted, a soft chime and a controller tick
+  confirm it, and a mute done in Windows or with a headset button shows
+  up too. Settings › Microphone: Toggle (default), Hold to talk
+  (push-to-talk) or Hold to mute. Bind the **Microphone mute /
+  push-to-talk** action in Settings › Microphone › Controller bindings
+  (nothing is bound by default). In the hold modes your mic goes back to
+  how it was when RSOverlay closes, and after a crash at the next start
+- Voice typing still works with the mic muted: it opens the mic while you
+  dictate and mutes it again (switch that off in Settings › Microphone and
+  it asks you to unmute first)
+- Switch the Windows default output (headset, speakers) and microphone from
+  the Volume card (Audio page and the Volume widget), without taking the
+  headset off. It follows the SteamVR audio settings, see
+  [Audio devices and SteamVR](#audio-devices-and-steamvr)
 
 **PC performance**
 - CPU, busiest core, GPU, RAM and VRAM, plus SteamVR frame timing in VR:
   game fps vs your headset's refresh rate, GPU headroom and reprojection,
   red when the game is falling behind
+- This session in VR: cable turns, distance walked, dropped and
+  reprojected frames, with a Reset button
 
 **Dashboard**
 - Labelled sidebar; global search across settings, pages and windows
@@ -129,6 +158,10 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
 - Physical layout with labels from your system keyboard layout
 - Real key hold (no fake auto-repeat, which matters in games), sticky and
   lockable modifiers, VRChat chatbox mode; minimal, compact or full
+- Favourites: tap the star on the keyboard's bar to save the keyboard as it
+  is (where it floats, its size, layout, opacity, pin, repeat and VRChat
+  mode; up to five) and to switch between them later; the keyboard glides
+  to the saved spot. Rename and delete them in Settings › Keyboard
 - Voice typing: press the mic, speak, press it again. Speech is recognised
   on your PC (Whisper, many languages), on your graphics card by default
   so your CPU stays free for the game (any NVIDIA / AMD / Intel GPU; falls
@@ -141,7 +174,7 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
   already send notifications (VRCX etc.) work unchanged
   ([NOTIFICATION_API.md](docs/NOTIFICATION_API.md))
 - Media: now playing + controls (SMTC); optional accent from album art
-- Per-app volume mixer (WASAPI)
+- Per-app volume mixer (WASAPI), with output and microphone pickers
 - Batteries for HMD, controllers and trackers, with playtime estimates,
   low-battery alerts and an optional VRChat avatar parameter (OSC)
 - VRChat OSC chatbox, including "share now playing"
@@ -176,7 +209,30 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
 | Show / hide dashboard | Double-press left A / X (or the wrist Dashboard button) |
 
 Change any of these in SteamVR › Settings › Controllers › Manage Controller
-Bindings › RSOverlay.
+Bindings › RSOverlay. The mic mute / push-to-talk action ships unbound:
+bind it there (or Settings › Microphone › Controller bindings).
+
+### Audio devices and SteamVR
+
+- **Which microphones are muted.** Windows has a Default and a Default
+  Communications recording device (Discord, Teams and Zoom use the second
+  one). Usually it is the same device; when they differ, both are muted
+  together. An app set by hand to some third microphone isn't covered.
+- **Switching** sets the Default, Multimedia and Communications roles at
+  once, like the Sound control panel's *Set Default*, using the same
+  undocumented Windows interface (`IPolicyConfig`) as other audio switchers.
+  If a Windows version doesn't offer it, the card says so and nothing
+  changes.
+- **SteamVR** can switch the Windows default devices to your headset (or
+  to a device you chose) when a session starts: SteamVR › Settings › Audio,
+  stored per headset in `steamvr.vrsettings`. As far as we can tell it does
+  this when the session starts, not continuously, so a choice made later
+  with RSOverlay's picker stays; this hasn't been checked on a headset yet,
+  so tell us if SteamVR ever switches it back. Since the default can change
+  under the mute, the mic mute follows the default recording device: if it
+  changes while you are muted, the new one is muted and the old one is put
+  back as it was. SteamVR may also restore your previous devices when it
+  closes: for a permanent choice, set it in SteamVR's Audio settings.
 
 ## Run
 

@@ -169,9 +169,9 @@ impl DevHarness {
                 }
                 let kf = keyboard.frame(ctx, &hands, t, dev.accent, true);
                 if kf.mic {
-                    let prefs = crate::dictation::VoicePrefs { model: dev.kb_prefs.voice_model, compute: dev.kb_prefs.voice_compute, mic: &dev.kb_prefs.mic, mute_vrchat: false };
-                    self.dictation.toggle(&prefs, None);
+                    self.dictation.press(dev, None);
                 }
+                self.dictation.sync_mic(dev);
                 for e in kf.text {
                     match e {
                         egui::Event::Text(s) => self.typed.push_str(&s),

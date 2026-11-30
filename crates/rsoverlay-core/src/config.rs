@@ -27,6 +27,10 @@ pub struct Config {
     pub gamepad: GamepadCfg,
     /// Imports from other overlay apps (Settings › Import).
     pub imports: ImportsCfg,
+    /// System-wide microphone mute / push-to-talk (wrist button + binding).
+    pub mic: MicCfg,
+    /// Saved keyboard set-ups (the star on the keyboard bar).
+    pub kb_favourites: crate::kbfav::KbFavourites,
     /// Virtual StreamDeck buttons. Serialized as `[[macros]]` tables.
     /// Must stay the last field: TOML arrays of tables have to follow
     /// every plain table in the document.
@@ -62,6 +66,8 @@ pub struct VrCfg {
     /// the full toolbar defaults to the first six actions (Close all and
     /// Focus are opt-in), applied once to untouched default masks.
     /// Rev 3: the Windows button is added to both wrists once.
+    /// Rev 4: the Mic button is added to the full toolbar once (the
+    /// compact wrist gets it only when the user adds it).
     /// Missing from a saved file = 0 (an old config), not the default 1.
     #[serde(default)]
     pub wrist_actions_rev: u8,
@@ -149,6 +155,61 @@ pub struct VrCfg {
     pub voice_mute_vrchat: bool,
     /// Voice typing: run Whisper on the GPU (default) or the CPU.
     pub voice_compute: VoiceCompute,
+}
+
+/// What the mic button and its SteamVR binding do.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MicMode {
+    /// Press to mute, press again to unmute.
+    #[default]
+    Toggle,
+    /// Muted except while the binding is held (push-to-talk).
+    HoldToTalk,
+    /// Live except while the binding is held (push-to-mute).
+    HoldToMute,
+}
+
+impl MicMode {
+    pub const ALL: [MicMode; 3] = [Self::Toggle, Self::HoldToTalk, Self::HoldToMute];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Toggle => "Toggle",
+            Self::HoldToTalk => "Hold to talk",
+            Self::HoldToMute => "Hold to mute",
+        }
+    }
+
+    /// The hold modes keep the mute under RSOverlay's control (and put
+    /// it back on exit); Toggle leaves the mute as you set it.
+    pub fn is_hold(self) -> bool {
+        self != Self::Toggle
+    }
+}
+
+/// Settings › Microphone.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MicCfg {
+    pub mode: MicMode,
+    /// A short sound when the mic mutes / unmutes (at the alert volume).
+    pub sounds: bool,
+    /// Voice typing unmutes the mic while it records, then mutes again.
+    /// Off: voice typing refuses to start while the mic is muted.
+    pub voice_unmute: bool,
+}
+
+impl Default for MicCfg {
+    fn default() -> Self {
+        Self { mode: MicMode::Toggle, sounds: true, voice_unmute: true }
+    }
+}
+
+/// Written while RSOverlay holds the Windows mic muted in a hold mode;
+/// a leftover file means a crash left it muted (see `rsoverlay-audio`).
+pub fn mic_restore_path() -> std::path::PathBuf {
+    Config::default_path().with_file_name("mic-restore.txt")
 }
 
 /// Where things were left in VR — not choices made in Settings, but
@@ -412,7 +473,7 @@ pub const DEFAULT_WRIST_COMPACT: u32 = 0x0F | (1 << 8) | (1 << 9) | (1 << 10) | 
 
 impl Default for VrCfg {
     fn default() -> Self {
-        Self { left_handed: false, clip_angle: 60.0, wrist_opacity: 1.0, run_as_admin: false, ui_scale: 1.0, show_lasers: true, laser_angle: 0.0, cursor_smoothing: 0.0, scroll_speed: 1.0, wrist_buttons: 0x13F, wrist_actions_rev: 3, media_theme: true, wrist_expanded: false, wrist_compact: DEFAULT_WRIST_COMPACT, keyboard_opacity: 1.0, typing_sounds: false, typing_volume: 0.4, sound_pack: String::new(), long_press: false, long_press_s: 0.6, double_click_s: 0.4, haptics: 1.0, grab_smoothing: 0.3, mouse_follows_laser: true, window_touch: false, block_game_input: false, steamvr_laser: false, click_point: 0.7, autohide_toolbars: false, edge_resize: true, hidden_apps: Vec::new(), restore_session: true, hide_wrist: false, hide_with_steamvr_dashboard: true, windows_follow_dashboard: true, grab_tilt: false, stick_axis_lock: true, pointer_size: 1.0, render_scale: 1.0, background_fps: 5.0, size_keep: SizeKeep::Auto, voice_model: VoiceModel::Fast, voice_mic: String::new(), voice_mute_vrchat: true, voice_compute: VoiceCompute::Gpu }
+        Self { left_handed: false, clip_angle: 60.0, wrist_opacity: 1.0, run_as_admin: false, ui_scale: 1.0, show_lasers: true, laser_angle: 0.0, cursor_smoothing: 0.0, scroll_speed: 1.0, wrist_buttons: 0x33F, wrist_actions_rev: 4, media_theme: true, wrist_expanded: false, wrist_compact: DEFAULT_WRIST_COMPACT, keyboard_opacity: 1.0, typing_sounds: false, typing_volume: 0.4, sound_pack: String::new(), long_press: false, long_press_s: 0.6, double_click_s: 0.4, haptics: 1.0, grab_smoothing: 0.3, mouse_follows_laser: true, window_touch: false, block_game_input: false, steamvr_laser: false, click_point: 0.7, autohide_toolbars: false, edge_resize: true, hidden_apps: Vec::new(), restore_session: true, hide_wrist: false, hide_with_steamvr_dashboard: true, windows_follow_dashboard: true, grab_tilt: false, stick_axis_lock: true, pointer_size: 1.0, render_scale: 1.0, background_fps: 5.0, size_keep: SizeKeep::Auto, voice_model: VoiceModel::Fast, voice_mic: String::new(), voice_mute_vrchat: true, voice_compute: VoiceCompute::Gpu }
     }
 }
 
@@ -731,7 +792,7 @@ mod wrist_rev_tests {
     fn old_config_without_rev_reads_as_rev_0() {
         let old: super::VrCfg = toml::from_str("wrist_buttons = 127").unwrap();
         assert_eq!(old.wrist_actions_rev, 0);
-        assert_eq!(super::VrCfg::default().wrist_actions_rev, 3);
+        assert_eq!(super::VrCfg::default().wrist_actions_rev, 4);
     }
 }
 

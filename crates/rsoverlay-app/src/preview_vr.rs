@@ -58,7 +58,7 @@ const HEAD: Vec3 = Vec3::new(0.0, 1.6, 0.0);
 // Panel textures, pixels-per-point and widths: the VR shell's values
 // (`vr.rs`), so text and layout match the headset exactly.
 const DASH: PanelSize = PanelSize { tex: (2048, 1280), ppp: 2.0 };
-const WRIST: PanelSize = PanelSize { tex: (1200, 1180), ppp: 2.0 };
+const WRIST: PanelSize = PanelSize { tex: (1200, 1300), ppp: 2.0 };
 const WIN: PanelSize = PanelSize { tex: (1920, 1200), ppp: 1.5 };
 const WID: PanelSize = PanelSize { tex: (1200, 1000), ppp: 2.0 };
 const KB: PanelSize = PanelSize { tex: (2048, 800), ppp: 2.0 };
@@ -100,6 +100,15 @@ enum Preset {
     Dashboard,
     WristCompact,
     WristExpanded,
+    /// Wrist close-up with the mic muted (not in `ALL`).
+    WristMuted,
+    /// Wrist close-up with the session-stat chips on (not in `ALL`).
+    WristSession,
+    /// Keyboard close-up with the favourites list open (not in `ALL`).
+    KeyboardFavs,
+    /// Dashboard Audio page: volume + the device pickers (not in `ALL`).
+    Audio,
+    AudioOutputs,
     /// Window edge resize handle: hovered / being dragged (not in `ALL`).
     Resize,
     ResizeDrag,
@@ -115,6 +124,11 @@ impl Preset {
             "social" => Self::Social,
             "wrist" | "wrist-compact" => Self::WristCompact,
             "wrist-expanded" => Self::WristExpanded,
+            "wrist-muted" => Self::WristMuted,
+            "wrist-session" => Self::WristSession,
+            "keyboard-favs" => Self::KeyboardFavs,
+            "audio" => Self::Audio,
+            "audio-outputs" => Self::AudioOutputs,
             "resize" => Self::Resize,
             "resize-drag" => Self::ResizeDrag,
             _ => Self::Dashboard,
@@ -129,6 +143,11 @@ impl Preset {
             Self::Dashboard => "dashboard",
             Self::WristCompact => "wrist-compact",
             Self::WristExpanded => "wrist-expanded",
+            Self::WristMuted => "wrist-muted",
+            Self::WristSession => "wrist-session",
+            Self::KeyboardFavs => "keyboard-favs",
+            Self::Audio => "audio",
+            Self::AudioOutputs => "audio-outputs",
             Self::Resize => "resize",
             Self::ResizeDrag => "resize-drag",
         }
@@ -142,8 +161,10 @@ impl Preset {
             Self::Social => (0.0, -0.30, -0.36),
             Self::Dashboard => (-0.10, -0.16, -0.18),
             Self::WristCompact => (-0.46, -0.60, 0.25),
-            // Taller (two rows of status chips): look a little lower, step back.
-            Self::WristExpanded => (-0.42, -0.70, 0.17),
+            // Taller (three rows of status chips): look a little lower, step back.
+            Self::WristExpanded | Self::WristMuted | Self::WristSession => (-0.42, -0.70, 0.17),
+            Self::KeyboardFavs => (0.0, -0.46, -0.55),
+            Self::Audio | Self::AudioOutputs => (-0.0, -0.16, -0.18),
         }
     }
 
@@ -216,7 +237,10 @@ impl Preset {
                 vec![window(MockApp::Notes, -40.0, 1.15, 1.58, 0.56, None), editor]
             }
             Self::WristCompact => vec![wrist(false, Vec3::new(-0.15, 1.30, -0.30), Some((0.90, 0.07)))],
-            Self::WristExpanded => vec![wrist(true, Vec3::new(-0.15, 1.30, -0.30), Some((0.90, 0.07)))],
+            Self::WristExpanded | Self::WristMuted => vec![wrist(true, Vec3::new(-0.15, 1.30, -0.30), Some((0.90, 0.07)))],
+            Self::WristSession => vec![wrist(false, Vec3::new(-0.15, 1.30, -0.30), None)],
+            Self::KeyboardFavs => vec![keyboard(arc(0.0, 0.48, 1.16), Some((0.56, 0.07)))],
+            Self::Audio | Self::AudioOutputs => vec![dash(Page::Audio, 0.0, 0.72, 1.48, None)],
         }
     }
 }
@@ -351,8 +375,32 @@ pub fn run(
     let mut preset = Preset::from_arg(test.scene.as_deref());
     // Wrist close-ups show the Media theme's album cover; the wide scenes
     // keep the default accent so the overview reads as one product.
-    let media_theme = |p: Preset| matches!(p, Preset::WristCompact | Preset::WristExpanded);
+    let media_theme = |p: Preset| matches!(p, Preset::WristCompact | Preset::WristExpanded | Preset::WristMuted | Preset::WristSession);
     dev_view.media_theme = media_theme(preset);
+    // The preview never touches the real microphone: the Mic button shows
+    // a made-up state (muted in the wrist-muted scene).
+    dev_view.demo_mic = Some(preset == Preset::WristMuted);
+    // Made-up session stats (a wired headset an hour in).
+    dev_view.session = Some(rsoverlay_core::session::SessionStats {
+        turns: Some(1.5),
+        walked_m: 842.0,
+        frames: Some(rsoverlay_core::session::FrameCounts { presents: 412_000, dropped: 38, reprojected: 5_150 }),
+    });
+    if preset == Preset::WristSession {
+        use rsoverlay_ui::wrist::compact as wc;
+        dev_view.wrist_compact = rsoverlay_core::config::DEFAULT_WRIST_COMPACT | wc::TURNS | wc::WALKED | wc::FRAMES;
+    }
+    if preset == Preset::KeyboardFavs {
+        keyboard.fav_open = true;
+        keyboard.fav_current = Some(0);
+        keyboard.favs = [("Desk", "Compact · 75 cm · 100%"), ("Couch, big", "Full · 120 cm · 70%"), ("Chatbox", "Minimal · 60 cm · 100%")]
+            .into_iter()
+            .map(|(n, s)| rsoverlay_ui::vrkeyboard::FavRow { name: n.into(), summary: s.into() })
+            .collect();
+    }
+    if matches!(preset, Preset::Audio | Preset::AudioOutputs) {
+        dev_view.set_demo_audio((preset == Preset::AudioOutputs).then_some(rsoverlay_audio::devices::Flow::Output));
+    }
     let mut panels = build(&gpu, &scene, preset);
     let mut camera = OrbitCamera::framing(preset);
     let mut input = InputState::default();

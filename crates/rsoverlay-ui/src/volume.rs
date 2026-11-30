@@ -2,23 +2,54 @@
 
 use crate::icons::{self, icon};
 use crate::theme;
+use rsoverlay_audio::devices::{AudioDevices, Device, Flow};
 use rsoverlay_audio::{Level, Mixer};
 
-/// Lazily owns the mixer worker: no COM thread exists until the card is
-/// first shown.
+/// How often the device lists are re-read while the card is on screen.
+const DEVICE_REFRESH_S: f64 = 1.5;
+/// How long the result of a switch stays on the card.
+const MESSAGE_S: f64 = 6.0;
+
+/// Lazily owns the mixer and device workers: no COM thread exists until
+/// the card is first shown.
 #[derive(Default)]
 pub struct VolumeCard {
     mixer: Option<Mixer>,
+    devices: Option<AudioDevices>,
+    refreshed_at: f64,
+    /// Outcome of the last device switch, and when it arrived.
+    message: Option<(String, f64)>,
+    /// Screenshots: keep this device list open.
+    demo_open: Option<Flow>,
 }
 
 impl VolumeCard {
+    /// Screenshots / previews: made-up apps and devices (nobody's real
+    /// audio setup), and `open` kept dropped down.
+    pub fn set_demo(&mut self, open: Option<Flow>) {
+        use rsoverlay_audio::devices::{arrange, DeviceLists};
+        use rsoverlay_audio::{AppSession, Snapshot};
+        let app = |pid, name: &str, volume| AppSession { pid, name: name.into(), level: Level { volume, muted: false } };
+        self.mixer = Some(Mixer::fixed(Snapshot {
+            master: Some(Level { volume: 0.62, muted: false }),
+            apps: vec![app(1, "Spotify", 0.8), app(2, "VRChat", 0.55), app(3, "Discord", 0.7)],
+        }));
+        let dev = |id: &str, name: &str| Device { id: id.into(), name: name.into(), default: false, communications: false };
+        self.devices = Some(AudioDevices::fixed(DeviceLists {
+            outputs: arrange(vec![dev("o1", "Speakers (Realtek Audio)"), dev("o2", "Headset (Valve Index HMD)"), dev("o3", "Monitor (HDMI)")], Some("o2"), Some("o2")),
+            inputs: arrange(vec![dev("i1", "Microphone (USB Microphone)"), dev("i2", "Headset Mic (Valve Index HMD)"), dev("i3", "Line In (Realtek Audio)")], Some("i2"), Some("i2")),
+        }));
+        self.demo_open = open;
+    }
+
     /// The mixer (started on first use).
     pub fn mixer(&mut self) -> &Mixer {
         self.mixer.get_or_insert_with(Mixer::spawn)
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, accent: egui::Color32) {
-        let mixer = self.mixer.get_or_insert_with(Mixer::spawn);
+        let Self { mixer, devices, refreshed_at, message, demo_open } = self;
+        let mixer = mixer.get_or_insert_with(Mixer::spawn);
         let snap = mixer.snapshot();
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -36,6 +67,8 @@ impl VolumeCard {
             if let Some(l) = row(ui, "Master", master, true) {
                 apply(l, master, |v| mixer.set_master_volume(v), |m| mixer.set_master_mute(m));
             }
+            let devices = devices.get_or_insert_with(AudioDevices::spawn);
+            devices_ui(ui, devices, refreshed_at, message, *demo_open);
             if snap.apps.is_empty() {
                 return;
             }
@@ -110,4 +143,75 @@ fn row(ui: &mut egui::Ui, name: &str, level: Level, strong: bool) -> Option<Leve
         }
     });
     changed.then_some(l)
+}
+
+/// Output and input pickers: the Windows default devices, switchable
+/// without taking the headset off. The lists are re-read every
+/// [`DEVICE_REFRESH_S`] while this is on screen (and nothing runs while it
+/// isn't).
+fn devices_ui(ui: &mut egui::Ui, devices: &AudioDevices, refreshed_at: &mut f64, message: &mut Option<(String, f64)>, demo_open: Option<Flow>) {
+    let now = ui.input(|i| i.time);
+    if now - *refreshed_at > DEVICE_REFRESH_S {
+        *refreshed_at = now;
+        devices.refresh();
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(DEVICE_REFRESH_S));
+    if let Some(m) = devices.take_message() {
+        *message = Some((m, now));
+    }
+    let lists = devices.lists();
+    ui.add_space(4.0);
+    if !devices.loaded() {
+        ui.label(theme::body_muted("Loading audio devices"));
+        return;
+    }
+    for (flow, glyph, tip) in [
+        (Flow::Output, icons::SPEAKER, "Where sound plays. Sets the Windows default (Default, Multimedia and Communications) so every app follows. SteamVR may switch it back to your usual device when it closes."),
+        (Flow::Input, icons::MIC, "The microphone apps listen to. Sets the Windows default (Default, Multimedia and Communications) so every app follows."),
+    ] {
+        let list = lists.of(flow);
+        ui.horizontal(|ui| {
+            // Same label width on both rows so the pickers line up.
+            ui.allocate_ui_with_layout(egui::vec2(72.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(icon(glyph, 14.0, theme::FG_MUTED));
+                ui.label(theme::body_muted(flow.label())).on_hover_text(tip);
+            });
+            let current = lists.current(flow).map_or("None".to_string(), |d| d.name.clone());
+            if demo_open == Some(flow) {
+                let popup = ui.make_persistent_id(egui::Id::new(("audio-device", flow as u8))).with("popup");
+                ui.memory_mut(|m| m.open_popup(popup));
+            }
+            egui::ComboBox::from_id_source(("audio-device", flow as u8))
+                .width((ui.available_width() - 12.0).max(120.0))
+                .selected_text(egui::RichText::new(current).color(theme::FG_PRIMARY))
+                .show_ui(ui, |ui| {
+                    ui.set_min_width(280.0);
+                    if list.is_empty() {
+                        ui.label(theme::body_muted("No devices found"));
+                    }
+                    for d in list {
+                        if ui.selectable_label(d.default, device_label(d)).on_hover_text(&d.name).clicked() && !d.default {
+                            devices.set_default(flow, &d.id);
+                        }
+                    }
+                });
+        });
+    }
+    if let Some((text, at)) = message.clone() {
+        if now - at < MESSAGE_S {
+            let color = if text.starts_with("Couldn't") { theme::DANGER } else { theme::FG_MUTED };
+            ui.label(egui::RichText::new(text).size(theme::SIZE_CAPTION).color(color));
+        } else {
+            *message = None;
+        }
+    }
+}
+
+/// "Speakers (Realtek)  ·  current" in the list.
+fn device_label(d: &Device) -> String {
+    match (d.default, d.communications) {
+        (true, _) => format!("{}  ·  current", d.name),
+        (false, true) => format!("{}  ·  calls", d.name),
+        _ => d.name.clone(),
+    }
 }

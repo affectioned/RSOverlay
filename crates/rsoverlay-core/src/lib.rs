@@ -1,10 +1,12 @@
 //! Shared types and lifecycle primitives used across RSOverlay crates.
 
 pub mod config;
+pub mod kbfav;
 pub mod layouts;
 pub mod panel;
 pub mod perf;
 pub mod runtime;
+pub mod session;
 pub mod steamvr;
 pub mod update;
 pub mod xso_import;

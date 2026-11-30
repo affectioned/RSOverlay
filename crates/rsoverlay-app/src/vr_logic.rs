@@ -103,6 +103,31 @@ pub(crate) fn smooth(from: Affine3A, to: Affine3A, dt: f32, smoothing: f32) -> A
     Affine3A::from_rotation_translation(r0.slerp(r1, k), t0.lerp(t1, k))
 }
 
+/// Seconds a keyboard favourite takes to glide into place.
+pub(crate) const GLIDE_S: f64 = 0.3;
+
+/// A panel gliding from one pose and width to another (applying a
+/// keyboard favourite): smoothstep over [`GLIDE_S`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Glide {
+    pub from: Affine3A,
+    pub to: Affine3A,
+    pub w0: f32,
+    pub w1: f32,
+    pub t0: f64,
+}
+
+impl Glide {
+    /// Pose and width at `time`, and whether the glide is over.
+    pub fn at(&self, time: f64) -> (Affine3A, f32, bool) {
+        let t = ((time - self.t0) / GLIDE_S).clamp(0.0, 1.0) as f32;
+        let k = t * t * (3.0 - 2.0 * t);
+        let (_, r0, p0) = self.from.to_scale_rotation_translation();
+        let (_, r1, p1) = self.to.to_scale_rotation_translation();
+        (Affine3A::from_rotation_translation(r0.slerp(r1, k), p0.lerp(p1, k)), self.w0 + (self.w1 - self.w0) * k, t >= 1.0)
+    }
+}
+
 /// SteamVR draws overlays by sort order, not depth. Each panel gets
 /// an explicit layer (higher = drawn on top), and the laser picks the
 /// top layer where panels overlap, so it hits what you see.
@@ -1648,5 +1673,26 @@ mod sim {
         assert_eq!(v(0.020), None);
         // u untouched; a square panel unchanged.
         assert_eq!(fix_square_uv([0.3, 0.9], (500.0, 500.0)), Some([0.3, 0.9]));
+    }
+}
+
+#[cfg(test)]
+mod glide_tests {
+    use super::*;
+
+    #[test]
+    fn glide_runs_from_start_to_end_and_finishes() {
+        let from = Affine3A::from_translation(glam::Vec3::new(0.0, 1.0, -0.5));
+        let to = Affine3A::from_rotation_translation(Quat::from_rotation_y(1.0), glam::Vec3::new(1.0, 0.8, -0.4));
+        let g = Glide { from, to, w0: 0.75, w1: 1.5, t0: 10.0 };
+        let (p, w, done) = g.at(10.0);
+        assert!(!done && (w - 0.75).abs() < 1e-6 && (p.translation - from.translation).length() < 1e-5);
+        let (p, w, done) = g.at(10.0 + GLIDE_S / 2.0);
+        assert!(!done && (w - 1.125).abs() < 1e-4, "smoothstep midpoint is halfway: {w}");
+        assert!((p.translation - Vec3A::new(0.5, 0.9, -0.45)).length() < 1e-4);
+        let (p, w, done) = g.at(10.0 + GLIDE_S + 1.0);
+        assert!(done && (w - 1.5).abs() < 1e-6 && (p.translation - to.translation).length() < 1e-5);
+        // Before it starts it holds the start.
+        assert!((g.at(5.0).1 - 0.75).abs() < 1e-6);
     }
 }

@@ -30,5 +30,16 @@ cargo run -p rsoverlay-app -- --settings-cards target/settings-cards
 python tools/make-settings-overview.py   # rebuild settings-overview.png
 ```
 
+Extra scenes for checking the session stats and the keyboard favourites:
+`wrist-session` (compact wrist with cable turns, distance walked and
+dropped frames on, made-up numbers) and `keyboard-favs` (the keyboard with
+its favourites list open). The expanded wrist and the dashboard's PC
+performance card show the same made-up session numbers.
+
+Extra scenes for checking the audio features (not in the store set):
+`wrist-muted` (the Mic button muted), `audio` and `audio-outputs` (the
+Volume card with the device pickers, made-up devices; the second with the
+output list open).
+
 Interactive: `cargo run -p rsoverlay-app -- --vr-preview`, then keys 1-6
 switch presets, drag to look, scroll to dolly, R resets the view.

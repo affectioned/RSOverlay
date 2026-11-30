@@ -22,6 +22,9 @@ pub const EVROverlayError_None: EVROverlayError = 0;
 /// Tracking universe origin — standing room-scale frame.
 pub type ETrackingUniverseOrigin = i32;
 pub const ETrackingUniverseOrigin_Standing: ETrackingUniverseOrigin = 1;
+/// The driver's own space: playspace offsets and recenters don't move it.
+pub const ETrackingUniverseOrigin_RawAndUncalibrated: ETrackingUniverseOrigin = 2;
+pub const ETrackingResult_Running_OK: i32 = 200;
 
 pub type ETextureType = i32;
 pub const ETextureType_DirectX: ETextureType = 0;
@@ -183,6 +186,8 @@ pub const ETrackedControllerRole_RightHand: ETrackedControllerRole = 2;
 
 pub type ETrackedDeviceProperty = i32;
 pub const Prop_ModelNumber_String: ETrackedDeviceProperty = 1001;
+pub const Prop_ManufacturerName_String: ETrackedDeviceProperty = 1005;
+pub const Prop_ControllerType_String: ETrackedDeviceProperty = 7025;
 /// Headset refresh rate, Hz.
 pub const Prop_DisplayFrequency_Float: ETrackedDeviceProperty = 2002;
 pub const Prop_SecondsFromVsyncToPhotons_Float: ETrackedDeviceProperty = 2001;
@@ -475,8 +480,9 @@ const _: () = {
 // ── IVRCompositor (frame timing only) ──────────────────────────────────
 // Verbatim from ValveSoftware/openvr headers/openvr_capi.h,
 // `struct VR_IVRCompositor_FnTable`, IVRCompositor_029. We only call
-// GetFrameTimings (slot 11); earlier slots are opaque pointers so the
-// offsets match. Only the 029 table is requested: if the runtime doesn't
+// GetFrameTimings (slot 11) and GetCumulativeStats (slot 13); other slots
+// are opaque pointers so the offsets match (checked against the master
+// openvr_capi.h, which is where 029 is defined). Only the 029 table is requested: if the runtime doesn't
 // offer it, frame stats are simply unavailable (no layout guessing).
 
 pub const IVRCompositor_FnTable_Version: &[u8] = b"FnTable:IVRCompositor_029\0";
@@ -496,6 +502,38 @@ pub struct IVRCompositorFnTable {
     pub PostPresentHandoff: *const c_void,               // 9
     pub GetFrameTiming: unsafe extern "system" fn(pTiming: *mut Compositor_FrameTiming, unFramesAgo: u32) -> bool, // 10
     pub GetFrameTimings: unsafe extern "system" fn(pTiming: *mut Compositor_FrameTiming, nFrames: u32) -> u32, // 11
+    pub GetFrameTimeRemaining: *const c_void,            // 12
+    pub GetCumulativeStats: unsafe extern "system" fn(pStats: *mut Compositor_CumulativeStats, nStatsSizeInBytes: u32), // 13
+}
+
+/// `Compositor_CumulativeStats`: counters of the running game since it
+/// started (natural alignment). `vrshared_double` is `double`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+#[allow(non_snake_case)]
+pub struct Compositor_CumulativeStats {
+    pub m_nPid: u32,
+    pub m_nNumFramePresents: u32,
+    pub m_nNumDroppedFrames: u32,
+    pub m_nNumReprojectedFrames: u32,
+    pub m_nNumFramePresentsOnStartup: u32,
+    pub m_nNumDroppedFramesOnStartup: u32,
+    pub m_nNumReprojectedFramesOnStartup: u32,
+    pub m_nNumLoading: u32,
+    pub m_nNumFramePresentsLoading: u32,
+    pub m_nNumDroppedFramesLoading: u32,
+    pub m_nNumReprojectedFramesLoading: u32,
+    pub m_nNumTimedOut: u32,
+    pub m_nNumFramePresentsTimedOut: u32,
+    pub m_nNumDroppedFramesTimedOut: u32,
+    pub m_nNumReprojectedFramesTimedOut: u32,
+    pub m_nNumFrameSubmits: u32,
+    pub m_flSumCompositorCPUTimeMS: f64,
+    pub m_flSumCompositorGPUTimeMS: f64,
+    pub m_flSumTargetFrameTimes: f64,
+    pub m_flSumApplicationCPUTimeMS: f64,
+    pub m_flSumApplicationGPUTimeMS: f64,
+    pub m_nNumFramesWithDepth: u32,
 }
 
 /// `Compositor_FrameTiming` (natural alignment: no #pragma pack in the
@@ -554,4 +592,11 @@ const _: () = {
     assert!(std::mem::offset_of!(Compositor_FrameTiming, m_HmdPose) == 96);
     assert!(std::mem::offset_of!(Compositor_FrameTiming, m_flTransferLatencyMs) == 184);
     assert!(std::mem::size_of::<Compositor_FrameTiming>() == 192);
+    assert!(std::mem::offset_of!(IVRCompositorFnTable, GetFrameTimeRemaining) == 12 * P);
+    assert!(std::mem::offset_of!(IVRCompositorFnTable, GetCumulativeStats) == 13 * P);
+    // 16 × u32 = 64, then five 8-aligned doubles → 104, u32 → 108, padded to 112.
+    assert!(std::mem::offset_of!(Compositor_CumulativeStats, m_nNumFrameSubmits) == 60);
+    assert!(std::mem::offset_of!(Compositor_CumulativeStats, m_flSumCompositorCPUTimeMS) == 64);
+    assert!(std::mem::offset_of!(Compositor_CumulativeStats, m_nNumFramesWithDepth) == 104);
+    assert!(std::mem::size_of::<Compositor_CumulativeStats>() == 112);
 };

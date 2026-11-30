@@ -31,6 +31,29 @@ impl Dictation {
         Self { rec: None, speech: None, status: KbState::Idle, muted_vrc: false }
     }
 
+    /// The keyboard's mic button with the system mic mute in the loop:
+    /// starting opens a muted mic (or refuses, per Settings >
+    /// Microphone), stopping lets the mute come back. The per-frame
+    /// [`Self::sync_mic`] covers a recording that ends by itself.
+    pub fn press(&mut self, dev: &mut rsoverlay_ui::views::DevView, osc: Option<(&OscClient, &MuteWatch)>) {
+        if !self.recording() {
+            if let Err(msg) = dev.voice_begin() {
+                warn!("voice typing: {msg}");
+                self.status = KbState::Failed(msg);
+                return;
+            }
+        }
+        let mic = dev.kb_prefs.mic.clone();
+        let prefs = VoicePrefs { model: dev.kb_prefs.voice_model, compute: dev.kb_prefs.voice_compute, mic: &mic, mute_vrchat: dev.kb_prefs.mute_vrchat };
+        self.toggle(&prefs, osc);
+        dev.voice_sync(self.recording());
+    }
+
+    /// Per frame: the mic is open exactly while recording.
+    pub fn sync_mic(&self, dev: &mut rsoverlay_ui::views::DevView) {
+        dev.voice_sync(self.recording());
+    }
+
     /// Mic button: start listening, or stop and transcribe.
     pub fn toggle(&mut self, prefs: &VoicePrefs, osc: Option<(&OscClient, &MuteWatch)>) {
         if let Some((rec, _)) = self.rec.take() {

@@ -10,6 +10,9 @@ const HOT_PCT: f32 = 90.0;
 #[derive(Default)]
 pub struct SystemCard {
     sampler: Option<Sampler>,
+    /// The Reset button under the session stats was pressed (the owner
+    /// takes it).
+    pub session_reset: bool,
 }
 
 impl SystemCard {
@@ -20,7 +23,7 @@ impl SystemCard {
 
     /// The *PC's* performance (game + machine). RSOverlay's own numbers
     /// live separately in Settings › RSOverlay performance.
-    pub fn show(&mut self, ui: &mut egui::Ui, vr: Option<&rsoverlay_core::perf::VrPerf>, accent: egui::Color32) {
+    pub fn show(&mut self, ui: &mut egui::Ui, vr: Option<&rsoverlay_core::perf::VrPerf>, session: Option<&rsoverlay_core::session::SessionStats>, accent: egui::Color32) {
         let s = self.sampler.get_or_insert_with(Sampler::spawn).snapshot();
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -58,6 +61,12 @@ impl SystemCard {
                 ui.add_space(8.0);
                 vr_rows(ui, v, accent);
             }
+            if let Some(st) = session {
+                ui.add_space(8.0);
+                if session_rows(ui, st) {
+                    self.session_reset = true;
+                }
+            }
         });
     }
 }
@@ -90,6 +99,38 @@ fn vr_rows(ui: &mut egui::Ui, v: &rsoverlay_core::perf::VrPerf, accent: egui::Co
         "Time per frame at your headset's refresh rate, and how much of it the GPU leaves (negative = over budget)");
     line(ui, "Reproj", format!("{:.0}% · {} dropped", v.reprojected_pct, v.dropped), v.reprojected_pct > 10.0,
         "Frames SteamVR had to reuse because the game wasn't ready in time (lower is better)");
+}
+
+/// Session stats: cable turns, distance walked, dropped / reprojected
+/// frames since RSOverlay started in VR. True when Reset was pressed.
+fn session_rows(ui: &mut egui::Ui, st: &rsoverlay_core::session::SessionStats) -> bool {
+    use rsoverlay_core::session::{format_distance, format_turns};
+    let mut reset = false;
+    ui.horizontal(|ui| {
+        ui.label(theme::body_muted("This session"));
+        reset = ui.small_button("Reset").on_hover_text("Start these counts from zero").clicked();
+    });
+    let line = |ui: &mut egui::Ui, label: &str, value: String, bad: bool, tip: &str| {
+        ui.horizontal(|ui| {
+            ui.allocate_ui_with_layout(egui::vec2(44.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_width(44.0);
+                ui.label(theme::body_muted(label));
+            });
+            ui.label(egui::RichText::new(value).monospace().size(theme::SIZE_CAPTION + 1.0).color(if bad { theme::DANGER } else { theme::FG_PRIMARY }));
+        })
+        .response
+        .on_hover_text(tip);
+    };
+    if let Some(t) = st.turns {
+        line(ui, "Cable", format_turns(t), t.abs() >= 2.0, "How far you have physically turned since the start, so you know which way to untwist the headset cable");
+    }
+    line(ui, "Walked", format_distance(st.walked_m), false, "Head movement along the floor, small jitter ignored");
+    if let Some(f) = st.frames {
+        let (dp, rp) = (f.pct(f.dropped), f.pct(f.reprojected));
+        line(ui, "Frames", format!("{} dropped · {} reproj", f.dropped, f.reprojected), dp > 1.0 || rp > 10.0,
+            &format!("SteamVR's counts for the game since the start: {:.1}% dropped, {:.1}% reprojected of {} frames shown", dp, rp, f.presents));
+    }
+    reset
 }
 
 /// `label ▕████░░░░▏ value`. `detail` replaces the % readout (e.g. GB).

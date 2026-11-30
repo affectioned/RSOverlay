@@ -31,16 +31,18 @@ use chrono::Local;
 /// Bits of the compact-wrist mask (`VrCfg::wrist_compact`).
 pub mod compact {
     /// Action names, bit i = action i (shared with the full-toolbar mask).
-    pub const ACTION_NAMES: [&str; 9] = ["Add", "Recenter", "Keyboard", "Dashboard", "Layouts", "Settings", "Close all", "Focus", "Windows"];
+    pub const ACTION_NAMES: [&str; 10] = ["Add", "Recenter", "Keyboard", "Dashboard", "Layouts", "Settings", "Close all", "Focus", "Windows", "Mic"];
     /// Number of action buttons (bit i of the full-toolbar mask).
     pub const ACTIONS: usize = ACTION_NAMES.len();
     /// Every action bit of the full-toolbar mask.
-    pub const ALL_ACTIONS: u16 = 0x1FF;
-    /// Full toolbar default: Add … Settings + Windows; Close all and
-    /// Focus opt-in.
-    pub const DEFAULT_ACTIONS: u16 = 0x13F;
+    pub const ALL_ACTIONS: u16 = 0x3FF;
+    /// Full toolbar default: Add … Settings + Windows + Mic; Close all
+    /// and Focus opt-in.
+    pub const DEFAULT_ACTIONS: u16 = 0x33F;
     /// Index of the Windows action.
     pub const WINDOWS_ACTION: usize = 8;
+    /// Index of the Mic (mute / push-to-talk) action.
+    pub const MIC_ACTION: usize = 9;
     /// Compact-mask bit of action `i`: bits 0..7 for the first eight
     /// (older configs), later actions after the module bits.
     pub const fn action_bit(i: usize) -> u32 {
@@ -69,6 +71,11 @@ pub mod compact {
     pub const VR_FPS: u32 = 1 << 18;
     /// CPU + GPU frame time vs the frame budget.
     pub const FRAME: u32 = 1 << 19;
+    /// Session stats: cable turns, distance walked, dropped / reprojected
+    /// frames (high bits: the action bits grow up from 20).
+    pub const TURNS: u32 = 1 << 28;
+    pub const WALKED: u32 = 1 << 29;
+    pub const FRAMES: u32 = 1 << 30;
     /// Non-action sections, in settings order.
     pub const SECTIONS: &[(u32, &str)] = &[
         (CLOCK, "Clock"),
@@ -78,9 +85,11 @@ pub mod compact {
         (LAYOUTS, "Layout slots"),
     ];
     /// Status-chip modules, in row order.
-    pub const CHIPS: &[(u32, &str)] = &[(VR_FPS, "VR FPS"), (FRAME, "Frame time"), (PERF, "CPU / GPU"), (VRAM, "VRAM"), (RAM, "RAM"), (ALERTS, "Alerts")];
+    pub const CHIPS: &[(u32, &str)] = &[(VR_FPS, "VR FPS"), (FRAME, "Frame time"), (PERF, "CPU / GPU"), (VRAM, "VRAM"), (RAM, "RAM"), (ALERTS, "Alerts"), (TURNS, "Cable turns"), (WALKED, "Distance walked"), (FRAMES, "Dropped frames")];
+    /// The session-stat chips (held to reset).
+    pub const SESSION: [u32; 3] = [TURNS, WALKED, FRAMES];
     /// Compact action order: reach order, everyday four first.
-    pub const ORDER: [usize; ACTIONS] = [3, 8, 2, 0, 1, 7, 4, 5, 6];
+    pub const ORDER: [usize; ACTIONS] = [3, 8, 2, 9, 0, 1, 7, 4, 5, 6];
 }
 
 /// Everything the wrist shows, gathered by DevView.
@@ -119,8 +128,21 @@ pub struct WristData<'a> {
     pub system: Option<&'a rsoverlay_sysinfo::Snapshot>,
     /// SteamVR frame stats (VR only).
     pub vr_perf: Option<&'a rsoverlay_core::perf::VrPerf>,
+    /// Session stats (VR only): turns, distance, frames.
+    pub session: Option<&'a rsoverlay_core::session::SessionStats>,
     /// Notifications not yet looked at.
     pub unread: usize,
+    /// The system mic (`None`: no recording device, the button is dimmed).
+    pub mic: Option<MicShown<'a>>,
+}
+
+/// The mic button's state.
+#[derive(Clone, Copy, Debug)]
+pub struct MicShown<'a> {
+    pub muted: bool,
+    pub mode: rsoverlay_core::config::MicMode,
+    /// Friendly name of the recording device.
+    pub device: &'a str,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -134,7 +156,11 @@ pub struct WristAction {
     pub toggle_focus: bool,
     /// Show / hide the desktop windows without the dashboard.
     pub toggle_windows: bool,
+    /// The Mic button (mute / unmute, or the hold modes' latch).
+    pub toggle_mic: bool,
     pub popout_stats: bool,
+    /// A session-stat chip was held: reset the session stats.
+    pub reset_session: bool,
     /// Move the selected layout slot (−1 / +1).
     pub slot_delta: i32,
     pub layout: Option<LayoutAction>,
@@ -152,6 +178,8 @@ const ROW_GAP: f32 = 8.0;
 /// Music volume per - / + press.
 pub const VOLUME_STEP: f32 = 0.05;
 const CHIPS_PER_ROW: usize = 3;
+/// The cable counter goes red from this many turns either way.
+const TWIST_WARN_TURNS: f32 = 2.0;
 /// Battery devices per wrist row.
 const DEVICES_PER_ROW: usize = 3;
 
@@ -180,6 +208,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
             (icons::TRASH, "Close all", "Close all floating panels", false),
             (if d.focus { icons::STAR } else { icons::STAR_OUTLINE }, "Focus", "Focus mode: hold back notifications and dim the windows you aren't looking at", d.focus),
             (icons::MONITOR, "Windows", "Show or hide your windows and the keyboard, without the dashboard", d.windows_up),
+            (icons::MIC, "Mic", "Mute or unmute your microphone (Windows' own mute, so Discord and games go silent too)", false),
         ];
         // Compact: the user's compact picks, in reach order. Expanded:
         // every enabled action in toolbar order. Editing: all of them.
@@ -223,6 +252,12 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
             if d.editing {
                 paint_labelled(ui, c.shrink(6.0), src, 24.0, label, theme::FG_PRIMARY, theme::FG_PRIMARY);
                 edits.push((c.shrink(6.0), compact::action_bit(i)));
+                continue;
+            }
+            if i == compact::MIC_ACTION {
+                if mic_button(ui, c.shrink(6.0), d.mic, accent) {
+                    act.toggle_mic = true;
+                }
                 continue;
             }
             if labelled_button(ui, c.shrink(6.0), src, 24.0, on, label, tip, accent) {
@@ -444,7 +479,8 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
         // 5 · Status chips.
         let chips: Vec<(u32, String, egui::ImageSource<'static>, egui::Color32)> = compact::CHIPS
             .iter()
-            .filter(|&&(bit, _)| has(bit))
+            // No cable counter on a wireless headset (edit mode still lists it).
+            .filter(|&&(bit, _)| has(bit) && !(bit == compact::TURNS && !d.editing && d.session.is_some_and(|s| s.turns.is_none())))
             .map(|&(bit, _)| chip_content(bit, d, accent))
             .collect();
         // Up to three chips per row (wider rows of 48 pt each).
@@ -456,6 +492,10 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
                 let c = egui::Rect::from_min_size(egui::pos2(r6.left() + i as f32 * cw, r6.top()), egui::vec2(cw, r6.height())).shrink(5.0);
                 if d.editing {
                     edits.push((c, bit));
+                } else if compact::SESSION.contains(&bit) {
+                    if hold_to_reset(ui, c, bit, accent) {
+                        act.reset_session = true;
+                    }
                 } else if bit == compact::ALERTS {
                     let resp = ui.interact(c, ui.id().with("wrist-alerts"), egui::Sense::click()).on_hover_text("Open notifications");
                     let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
@@ -467,8 +507,10 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
                     }
                 }
                 icon(src, 18.0, tint).paint_at(ui, egui::Rect::from_center_size(egui::pos2(c.left() + 18.0, c.center().y), egui::vec2(18.0, 18.0)));
+                // Two-line chips (frames) use the smaller size.
+                let size = if text.contains('\n') { theme::SIZE_CAPTION } else { theme::SIZE_CAPTION + 1.0 };
                 ui.painter_at(c).text(egui::pos2(c.left() + 34.0, c.center().y), egui::Align2::LEFT_CENTER, text,
-                    egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), theme::FG_PRIMARY);
+                    egui::FontId::proportional(size), theme::FG_PRIMARY);
             }
         }
 
@@ -518,6 +560,32 @@ fn edit_overlays(ctx: &egui::Context, items: &[(egui::Rect, u32)], compact: u32,
     flip
 }
 
+/// Seconds a session-stat chip is held to reset the stats.
+const RESET_HOLD_S: f64 = 0.8;
+
+/// Hold a session-stat chip to reset the session stats: a fill sweeps
+/// across it while held, and it resets when the sweep completes.
+fn hold_to_reset(ui: &mut egui::Ui, c: egui::Rect, bit: u32, accent: egui::Color32) -> bool {
+    let id = ui.id().with(("wrist-session", bit));
+    let resp = ui.interact(c, id, egui::Sense::click_and_drag()).on_hover_text("Hold to reset the session stats (cable turns, distance, frames)");
+    let now = ui.input(|i| i.time);
+    let key = id.with("held");
+    if resp.is_pointer_button_down_on() {
+        let since = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || now));
+        let f = ((now - since) / RESET_HOLD_S).clamp(0.0, 1.0) as f32;
+        ui.painter().rect_filled(egui::Rect::from_min_size(c.min, egui::vec2(c.width() * f, c.height())), theme::RADIUS_CONTROL, accent.gamma_multiply(0.35));
+        ui.ctx().request_repaint();
+        if f >= 1.0 {
+            // Fired: wait for the release before it can fire again.
+            ui.data_mut(|d| d.insert_temp(key, f64::INFINITY));
+            return true;
+        }
+    } else {
+        ui.data_mut(|d| d.remove::<f64>(key));
+    }
+    false
+}
+
 /// One status chip: (bit, text, icon, icon tint).
 fn chip_content(bit: u32, d: &WristData, accent: egui::Color32) -> (u32, String, egui::ImageSource<'static>, egui::Color32) {
     let pct = |v: Option<f32>| v.map_or("--".to_string(), |v| format!("{:.0}%", v));
@@ -554,6 +622,22 @@ fn chip_content(bit: u32, d: &WristData, accent: egui::Color32) -> (u32, String,
                 (bit, format!("CPU {:.1} · GPU {:.1} ms", v.cpu_ms, v.gpu_ms), icons::PULSE, if over { theme::DANGER } else { accent })
             }
             None => (bit, "Frame time --".into(), icons::PULSE, theme::FG_MUTED),
+        },
+        compact::TURNS => match d.session.and_then(|s| s.turns) {
+            Some(t) => (bit, rsoverlay_core::session::format_turns(t), icons::ROTATE, if t.abs() >= TWIST_WARN_TURNS { theme::DANGER } else { accent }),
+            None => (bit, "Cable turns --".into(), icons::ROTATE, theme::FG_MUTED),
+        },
+        compact::WALKED => match d.session {
+            Some(s) => (bit, format!("Walked {}", rsoverlay_core::session::format_distance(s.walked_m)), icons::WALK, accent),
+            None => (bit, "Walked --".into(), icons::WALK, theme::FG_MUTED),
+        },
+        compact::FRAMES => match d.session.and_then(|s| s.frames) {
+            Some(f) => {
+                let rp = f.pct(f.reprojected);
+                let text = format!("{} dropped\n{} reprojected", f.dropped, if rp < 10.0 { format!("{rp:.1}%") } else { format!("{rp:.0}%") });
+                (bit, text, icons::GAUGE, if f.pct(f.dropped) > 1.0 || rp > 10.0 { theme::DANGER } else { accent })
+            }
+            None => (bit, "Dropped frames --".into(), icons::GAUGE, theme::FG_MUTED),
         },
         compact::RAM => {
             let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
@@ -601,6 +685,33 @@ fn labelled_button(
     let icon_tint = if on { accent } else { motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover) };
     let text_tint = motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover.max(if on { 1.0 } else { 0.0 }));
     paint_labelled(ui, r, src, size, label, icon_tint, text_tint);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// The Mic button: a microphone, crossed out and red while muted,
+/// dimmed (and inert) when Windows has no recording device.
+fn mic_button(ui: &mut egui::Ui, r: egui::Rect, mic: Option<MicShown>, accent: egui::Color32) -> bool {
+    let Some(m) = mic else {
+        paint_labelled(ui, r, icons::MIC, 24.0, "Mic", theme::FG_FAINT, theme::FG_FAINT);
+        ui.interact(r, ui.id().with("mic-none"), egui::Sense::hover()).on_hover_text("No microphone found");
+        return false;
+    };
+    let action = match m.mode {
+        rsoverlay_core::config::MicMode::Toggle => if m.muted { "Click to unmute" } else { "Click to mute" },
+        rsoverlay_core::config::MicMode::HoldToTalk => if m.muted { "Muted until you hold the Mic binding. Click to leave it open" } else { "Open. Click to mute again" },
+        rsoverlay_core::config::MicMode::HoldToMute => if m.muted { "Muted. Click to unmute" } else { "Live. Hold the Mic binding to mute. Click to mute" },
+    };
+    let tip = format!("{}: {}. {action}. Mode and sounds: Settings > Microphone", m.device, if m.muted { "muted" } else { "live" });
+    let (src, label) = if m.muted { (icons::MIC_OFF, "Muted") } else { (icons::MIC, "Mic") };
+    let resp = ui.interact(r, ui.id().with("mic-button"), egui::Sense::click()).on_hover_text(tip);
+    let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
+    if hover > 0.0 || m.muted {
+        let fill = if m.muted { theme::BG_RAISED } else { theme::BG_RAISED.gamma_multiply(hover) };
+        ui.painter().rect_filled(r, theme::RADIUS_CONTROL, fill);
+    }
+    let tint = if m.muted { theme::DANGER } else { motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover) };
+    let _ = accent;
+    paint_labelled(ui, r, src, 24.0, label, tint, if m.muted { theme::FG_PRIMARY } else { motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover) });
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -670,7 +781,9 @@ mod tests {
             editing: false,
             system,
             vr_perf: None,
+            session: None,
             unread,
+            mic: None,
         }
     }
 
@@ -703,6 +816,34 @@ mod tests {
         d.vr_perf = Some(&slow_cpu);
         assert_eq!(chip_content(compact::FRAME, &d, egui::Color32::WHITE).3, theme::DANGER, "CPU over budget");
         assert_eq!(chip_content(compact::FRAME, &data(None, 0), egui::Color32::WHITE).1, "Frame time --");
+    }
+
+    #[test]
+    fn session_chips_show_turns_distance_and_frames() {
+        use rsoverlay_core::session::{FrameCounts, SessionStats};
+        let w = egui::Color32::WHITE;
+        let chip = |st: Option<&SessionStats>, bit: u32| {
+            let mut d = data(None, 0);
+            d.session = st;
+            let (_, text, _, tint) = chip_content(bit, &d, w);
+            (text, tint)
+        };
+        let st = SessionStats { turns: Some(1.5), walked_m: 1340.0, frames: Some(FrameCounts { presents: 1000, dropped: 3, reprojected: 12 }) };
+        assert_eq!(chip(Some(&st), compact::TURNS), ("1.5 turns left".to_string(), w));
+        assert_eq!(chip(Some(&st), compact::WALKED).0, "Walked 1.34 km");
+        assert_eq!(chip(Some(&st), compact::FRAMES), ("3 dropped\n1.2% reprojected".to_string(), w));
+        // Red: a badly twisted cable, many dropped frames.
+        let bad = SessionStats { turns: Some(-2.5), frames: Some(FrameCounts { presents: 1000, dropped: 30, reprojected: 12 }), ..st };
+        assert_eq!(chip(Some(&bad), compact::TURNS), ("2.5 turns right".to_string(), theme::DANGER));
+        assert_eq!(chip(Some(&bad), compact::FRAMES).1, theme::DANGER);
+        // No data (desktop, or SteamVR gives no compositor stats).
+        assert_eq!(chip(None, compact::TURNS).0, "Cable turns --");
+        assert_eq!(chip(None, compact::WALKED).0, "Walked --");
+        let no_frames = SessionStats { frames: None, ..st };
+        assert_eq!(chip(Some(&no_frames), compact::FRAMES).0, "Dropped frames --");
+        // Wireless: no cable counter.
+        let wireless = SessionStats { turns: None, ..st };
+        assert_eq!(chip(Some(&wireless), compact::TURNS).0, "Cable turns --");
     }
 
     #[test]

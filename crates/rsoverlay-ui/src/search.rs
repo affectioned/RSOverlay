@@ -78,7 +78,8 @@ fn static_entries() -> Vec<Entry> {
         card("Import from XSOverlay", "Settings › Import from XSOverlay", "xsoverlay xso import migrate switch bindings binds controller buttons rebind bring over settings", Settings, "Import from XSOverlay"),
         card("Placement", "Settings", "position offset size curve curvature opacity anchor", Settings, "Placement"),
         card("RSOverlay performance", "Settings › RSOverlay performance", "overlay fps frame time own footprint memory light fast", Settings, "RSOverlay performance"),
-        card("Volume mixer", "Audio", "sound mute master app volume", Audio, "Volume"),
+        card("Volume mixer", "Audio", "sound mute master app volume output input device switch headset speakers default microphone", Audio, "Volume"),
+        card("Microphone mute and push-to-talk", "Settings › Microphone", "mic microphone mute unmute push to talk ptt hold toggle discord vrchat silent binding", Settings, "Microphone"),
         card("Now playing", "Audio", "music media spotify song track play pause", Audio, "Now playing"),
         card("VRChat chatbox", "Chat", "osc message type send", Chat, "VRChat chatbox"),
         card("Share now playing", "Chat", "song to chatbox osc", Chat, "VRChat chatbox"),
@@ -179,7 +180,7 @@ mod tests {
             if let Target::Card(_, cap) = e.target {
                 assert!(
                     ["Appearance", "Night light", "VR", "VR panels", "Keyboard", "Gamepad", "Updates", "Import from XSOverlay", "Pointer", "Window input", "Wrist look", "Wrist toolbar", "Accessibility", "Administrator", "Reset", "Placement", "RSOverlay performance",
-                        "Volume", "Now playing", "VRChat chatbox", "Macros", "Notifications", "Battery", "PC performance"]
+                        "Volume", "Microphone", "Now playing", "VRChat chatbox", "Macros", "Notifications", "Battery", "PC performance"]
                         .contains(&cap),
                     "{cap}"
                 );

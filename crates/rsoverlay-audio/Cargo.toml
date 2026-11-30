@@ -8,6 +8,7 @@ authors.workspace = true
 
 [dependencies]
 tracing.workspace = true
+rsoverlay-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [

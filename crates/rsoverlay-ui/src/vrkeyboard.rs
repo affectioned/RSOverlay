@@ -116,7 +116,71 @@ impl KbLayout {
     }
 }
 
+impl From<rsoverlay_core::kbfav::KbSize> for KbLayout {
+    fn from(s: rsoverlay_core::kbfav::KbSize) -> Self {
+        use rsoverlay_core::kbfav::KbSize;
+        match s {
+            KbSize::Compact => Self::Compact,
+            KbSize::Full => Self::Full,
+            KbSize::Minimal => Self::Minimal,
+        }
+    }
+}
+
+impl From<KbLayout> for rsoverlay_core::kbfav::KbSize {
+    fn from(l: KbLayout) -> Self {
+        match l {
+            KbLayout::Compact => Self::Compact,
+            KbLayout::Full => Self::Full,
+            KbLayout::Minimal => Self::Minimal,
+        }
+    }
+}
+
 const MINIMAL_UNITS: f32 = 12.0;
+
+/// One favourite as the keyboard's list shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FavRow {
+    pub name: String,
+    /// "Compact · 75 cm · 100%".
+    pub summary: String,
+}
+
+/// What a tap in the favourites list asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FavAction {
+    /// Save the keyboard as it is now.
+    Save,
+    Apply(usize),
+    Delete(usize),
+}
+
+/// The favourites list, laid out in the keys' area: a row per favourite
+/// (apply, delete) then the save row. Pure geometry.
+#[derive(Clone, Debug)]
+struct FavLayout {
+    rows: Vec<(egui::Rect, egui::Rect)>,
+    save: egui::Rect,
+}
+
+fn fav_layout(area: egui::Rect, n: usize, max: usize) -> FavLayout {
+    // Room for the full list plus the save row, so nothing moves as it fills.
+    let row_h = (area.height() / (max + 1) as f32).min(48.0);
+    let gap = 6.0;
+    let w = area.width().min(900.0);
+    let left = area.center().x - w / 2.0;
+    let row = |i: usize| egui::Rect::from_min_size(egui::pos2(left, area.top() + i as f32 * row_h), egui::vec2(w, row_h - gap));
+    FavLayout {
+        rows: (0..n)
+            .map(|i| {
+                let r = row(i);
+                (egui::Rect::from_min_max(r.min, egui::pos2(r.right() - r.height() - gap, r.max.y)), egui::Rect::from_min_max(egui::pos2(r.right() - r.height(), r.min.y), r.max))
+            })
+            .collect(),
+        save: row(n),
+    }
+}
 
 fn rows_for(iso: bool, layout: KbLayout) -> Vec<Vec<Key>> {
     match layout {
@@ -294,10 +358,18 @@ pub struct VrKeyboard {
     blocked_at: f64,
     /// Voice typing state (set by the app).
     pub dictation: Dictation,
+    /// The star was tapped: the favourites list replaces the keys.
+    pub fav_open: bool,
+    /// Saved favourites (set by the app when they change).
+    pub favs: Vec<FavRow>,
+    /// The favourite last applied (marked in the list).
+    pub fav_current: Option<usize>,
 }
 
 #[derive(Debug, Default)]
 pub struct KbFrame {
+    /// A favourites list tap (the app saves / applies / deletes).
+    pub fav: Option<FavAction>,
     pub haptic: Vec<Hand>,
     pub close: bool,
     /// Typing into an RSOverlay text field: events for that panel.
@@ -527,6 +599,7 @@ impl VrKeyboard {
         let close_r = place(36.0, true);
         let lock_r = place(36.0, true);
         let mic_r = place(44.0, true);
+        let fav_r = place(44.0, true);
         let repeat_r = place(100.0, !minimal);
         let vrc_r = place(84.0, true);
         let paste_r = place(62.0, !minimal);
@@ -565,9 +638,10 @@ impl VrKeyboard {
         let row_h = area.height() / all_rows.len() as f32;
         let gap = (unit * 0.08).max(3.0);
 
-        // Geometry this frame.
+        // Geometry this frame (no keys while the favourites list is up).
+        let favs = fav_layout(area, self.favs.len(), rsoverlay_core::kbfav::MAX_FAVOURITES);
         let mut keys: Vec<(egui::Rect, Key)> = Vec::with_capacity(70);
-        for (r, row) in all_rows.iter().enumerate() {
+        for (r, row) in all_rows.iter().enumerate().filter(|_| !self.fav_open) {
             let mut x = area.left();
             for k in row {
                 let rect = egui::Rect::from_min_size(egui::pos2(x, area.top() + r as f32 * row_h), egui::vec2(k.w * unit, row_h)).shrink(gap / 2.0);
@@ -601,6 +675,27 @@ impl VrKeyboard {
                 if mic_r.contains(p) {
                     out.mic = true;
                     out.haptic.push(hand);
+                    continue;
+                }
+                if fav_r.contains(p) {
+                    self.fav_open = !self.fav_open;
+                    out.haptic.push(hand);
+                    continue;
+                }
+                if self.fav_open && !(size_r.contains(p) || vrc_r.contains(p) || copy_r.contains(p) || paste_r.contains(p) || repeat_r.contains(p)) {
+                    // The list: apply / delete a favourite, or save this one.
+                    let hit = favs
+                        .rows
+                        .iter()
+                        .enumerate()
+                        .find_map(|(i, (apply, del))| if del.contains(p) { Some(FavAction::Delete(i)) } else { apply.contains(p).then_some(FavAction::Apply(i)) })
+                        .or_else(|| (favs.save.contains(p) && self.favs.len() < rsoverlay_core::kbfav::MAX_FAVOURITES).then_some(FavAction::Save));
+                    if let Some(a) = hit {
+                        out.fav = Some(a);
+                        out.haptic.push(hand);
+                        // Switching or saving closes the list; deleting keeps it.
+                        self.fav_open = matches!(a, FavAction::Delete(_));
+                    }
                     continue;
                 }
                 if repeat_r.contains(p) {
@@ -797,8 +892,11 @@ impl VrKeyboard {
             }
         }
 
+        if self.fav_open {
+            self.draw_favs(&painter, &favs, &hovered, accent);
+        }
         // Bar buttons — vector-drawn so they never depend on font coverage.
-        for (r, on) in [(lock_r, self.locked_pos), (close_r, false), (repeat_r, self.auto_repeat), (vrc_r, self.vrchat), (copy_r, false), (paste_r, false), (size_r, self.layout != KbLayout::Compact)] {
+        for (r, on) in [(fav_r, self.fav_open), (lock_r, self.locked_pos), (close_r, false), (repeat_r, self.auto_repeat), (vrc_r, self.vrchat), (copy_r, false), (paste_r, false), (size_r, self.layout != KbLayout::Compact)] {
             if !r.is_positive() {
                 continue;
             }
@@ -823,6 +921,8 @@ impl VrKeyboard {
             draw_mic(&painter, mic_r.center(), egui::Stroke::new(2.0_f32, ink));
         }
         let stroke = egui::Stroke::new(2.0_f32, theme::FG_PRIMARY);
+        let star = if self.fav_open || !self.favs.is_empty() { crate::icons::STAR } else { crate::icons::STAR_OUTLINE };
+        crate::icons::paint(&painter, star, egui::Rect::from_center_size(fav_r.center(), egui::vec2(22.0, 22.0)), if self.fav_open { accent } else { theme::FG_PRIMARY });
         draw_lock(&painter, lock_r.center(), self.locked_pos, if self.locked_pos { egui::Stroke::new(2.0_f32, accent) } else { stroke });
         draw_close(&painter, close_r.center(), stroke);
         for (r, t, on) in [(vrc_r, "VRChat", self.vrchat), (copy_r, "Copy", false), (paste_r, "Paste", false), (size_r, self.layout.label(), self.layout != KbLayout::Compact)] {
@@ -847,6 +947,31 @@ impl VrKeyboard {
         // No cursor of its own: in VR the laser's ring is the cursor
         // (tester: two cursors on the keyboard).
         out
+    }
+
+    /// The favourites list over the keys' area.
+    fn draw_favs(&self, painter: &egui::Painter, l: &FavLayout, hovered: &[egui::Pos2], accent: egui::Color32) {
+        let hover = |r: egui::Rect| hovered.iter().any(|p| r.contains(*p));
+        let font = egui::FontId::proportional(theme::SIZE_BODY + 2.0);
+        let small = egui::FontId::proportional(theme::SIZE_CAPTION + 2.0);
+        for (i, (f, (apply, del))) in self.favs.iter().zip(&l.rows).enumerate() {
+            let now = self.fav_current == Some(i);
+            let row = egui::Rect::from_min_max(apply.min, del.max);
+            painter.rect_filled(row, 12.0, if hover(*apply) { crate::theme::veil(0x24) } else { crate::theme::veil(0x10) });
+            if now {
+                painter.rect_stroke(row, 12.0, egui::Stroke::new(2.0_f32, accent));
+            }
+            crate::icons::paint(painter, if now { crate::icons::STAR } else { crate::icons::STAR_OUTLINE }, egui::Rect::from_center_size(egui::pos2(row.left() + 28.0, row.center().y), egui::vec2(22.0, 22.0)), if now { accent } else { theme::FG_MUTED });
+            painter.text(egui::pos2(row.left() + 56.0, row.center().y), egui::Align2::LEFT_CENTER, &f.name, font.clone(), theme::FG_PRIMARY);
+            painter.text(egui::pos2(del.left() - 16.0, row.center().y), egui::Align2::RIGHT_CENTER, &f.summary, small.clone(), theme::FG_MUTED);
+            painter.rect_filled(*del, 12.0, if hover(*del) { theme::DANGER.gamma_multiply(0.5) } else { crate::theme::veil(0x10) });
+            crate::icons::paint(painter, crate::icons::TRASH, egui::Rect::from_center_size(del.center(), egui::vec2(22.0, 22.0)), if hover(*del) { egui::Color32::WHITE } else { theme::FG_MUTED });
+        }
+        let full = self.favs.len() >= rsoverlay_core::kbfav::MAX_FAVOURITES;
+        painter.rect_filled(l.save, 12.0, if !full && hover(l.save) { accent.gamma_multiply(0.35) } else { crate::theme::veil(if full { 0x08 } else { 0x10 }) });
+        crate::icons::paint(painter, crate::icons::PLUS, egui::Rect::from_center_size(egui::pos2(l.save.left() + 28.0, l.save.center().y), egui::vec2(22.0, 22.0)), if full { theme::FG_FAINT } else { accent });
+        let text = if full { "Full. Delete one to save another".to_string() } else { format!("Save this keyboard as Favourite {}", self.favs.len() + 1) };
+        painter.text(egui::pos2(l.save.left() + 56.0, l.save.center().y), egui::Align2::LEFT_CENTER, text, font, if full { theme::FG_FAINT } else { theme::FG_PRIMARY });
     }
 
     /// Release everything held (keyboard closed / app exiting) so no key

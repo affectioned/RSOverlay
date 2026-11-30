@@ -2301,6 +2301,7 @@ dependencies = [
 name = "rsoverlay-audio"
 version = "0.2.0"
 dependencies = [
+ "rsoverlay-core",
  "tracing",
  "windows",
 ]

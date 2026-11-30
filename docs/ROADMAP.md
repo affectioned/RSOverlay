@@ -11,7 +11,7 @@ scratch against public Windows / OpenVR APIs.
 
 ---
 
-## What's shipped (M0 → M78)
+## What's shipped (M0 → M82)
 
 Last reviewed 2026-11-26. Parity detail lives in
 [XSO_PARITY.md](XSO_PARITY.md).
@@ -102,6 +102,27 @@ Last reviewed 2026-11-26. Parity detail lives in
   window closes); auto-hide window toolbars; per-window "Keep smooth
   when not looking"; hide apps from the window picker; language picker
   hidden until the UI is translated.
+- **M79:** system-wide mic mute and push-to-talk: a wrist Mic button and a
+  bindable SteamVR action mute the Windows microphone itself (Default and
+  Communications devices), in Toggle, Hold to talk or Hold to mute modes;
+  state follows Windows / headset-button mutes and default-device changes;
+  soft chime + haptic tick; voice typing opens a muted mic and re-mutes it;
+  the hold modes restore the mic on exit and after a crash.
+- **M80:** audio device switching in VR: output and microphone pickers on
+  the Volume card (Audio page, Volume widget) that set the Windows default
+  (all three roles) through `IPolicyConfig`.
+- **M81:** session stats on the wrist: cable turns (signed, from the
+  headset's yaw in SteamVR's raw tracking space, so recenters and
+  RSPlayspace / SpaceSync moves don't count; survives tracking gaps,
+  ignores jumps; hidden on wireless headsets), distance walked (jitter
+  and teleports filtered), and dropped / reprojected frames from
+  `IVRCompositor::GetCumulativeStats`. Three new status chips (off by
+  default), rows on the PC performance card, hold a chip or press Reset to
+  start over.
+- **M82:** keyboard favourites: up to five saved set-ups (pose, width,
+  layout, opacity, pin, repeat, VRChat mode) saved and switched from a star
+  on the keyboard's bar; the keyboard glides to the saved spot, never while
+  grabbed. Rename / delete in Settings › Keyboard. Stored in `config.toml`.
 
 ## XSOverlay parity: remaining gaps
 
@@ -134,18 +155,18 @@ turn, offsets, recenter handling, fix floor, auto-turn) live in the
 separate app **RSPlayspace**. The rest worth keeping comes into
 RSOverlay, in this order:
 
-1. **Mic mute and push-to-talk, system-wide.** A wrist button and a
+1. **Mic mute and push-to-talk, system-wide. Shipped (M79).** A wrist button and a
    SteamVR binding to mute the Windows mic itself (WASAPI), so Discord,
    VRChat and everything else are muted at once. Modes: toggle, hold to
    talk, hold to mute. A mute icon on the wrist and a short sound on mute
    and unmute. Reuses the mic code from voice typing.
-   - **Discord mute preset:** for people who want Discord's own mute (the
+   - **Discord mute preset (not done):** for people who want Discord's own mute (the
      red icon), the button can also send Discord's mute hotkey through a
      ready-made macro. Ties in with the Discord button bar below.
-2. **Audio device switching in VR.** Pick the output (headset, speakers)
+2. **Audio device switching in VR. Shipped (M80).** Pick the output (headset, speakers)
    and the mic from the volume panel, without taking the headset off.
-3. **Session stats on the wrist.** Cable turn counter (how far you've
-   physically turned; RSPlayspace already has a tested counter that
+3. **Session stats on the wrist. Shipped (M81).** Cable turn counter (how far
+   you've physically turned; the counter comes from RSPlayspace and
    survives recenters and tracking gaps), distance walked, dropped and
    reprojected frames.
 4. **Chaperone helpers** (least certain; SteamVR covers some of this):
@@ -161,9 +182,11 @@ OVRAS's keyboard tools (RSOverlay's keyboard already covers them).
 - **Notifications polish.** History (also as a pop-out widget),
   clear-all, VR size / offset and per-app mute shipped; next: per-app
   sounds. *XSO #127/#128/#131.*
-- **Per-layout keyboard presets.** Layout slots already store the
-  keyboard pose (M53); next: favourites + quick-switch.
-  *XSO #185/#316/#337; OVR #6.*
+- **Per-layout keyboard presets. Favourites shipped (M82).** Layout slots
+  already store the keyboard pose (M53); the keyboard now also has up to
+  five favourites with a quick-switch star. Not done: a favourite that
+  follows a layout slot, and favourites relative to the head instead of
+  the world. *XSO #185/#316/#337; OVR #6.*
 - **Service discovery via mDNS** so companion apps autoconnect to the
   notification server (XSO #188).
 - **Discord button bar** (mute / deafen) next to the media controls

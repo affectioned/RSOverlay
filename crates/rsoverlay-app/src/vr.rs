@@ -96,9 +96,9 @@ mod imp {
     const CLICK_HAPTIC_US: u16 = 1200;
 
     /// Wrist watch: small texture, 2 texels/pt → 512 × 256 pt face.
-    /// Wrist toolbar stack: 600 × 520 pt at 2 texels/pt (room for every
-    /// module at once in edit mode, including two rows of status chips).
-    const WRIST_TEX: (u32, u32) = (1200, 1180);
+    /// Wrist toolbar stack: 600 × 650 pt at 2 texels/pt (room for every
+    /// module at once in edit mode, including three rows of status chips).
+    const WRIST_TEX: (u32, u32) = (1200, 1300);
     const WRIST_PPP: f32 = 2.0;
     /// Default wrist width (100% in Settings › VR › Wrist size); was 24 cm
     /// (tester's friend: too big).
@@ -1125,6 +1125,10 @@ mod imp {
             .filter(|l| favorite_pending.is_none() && dev_view.restore_session && !l.panels.is_empty());
         let mut session_checked = Instant::now();
         let mut kb_pose: Option<Affine3A> = None;
+        // Keyboard favourites: the list the keyboard shows, and an applied
+        // favourite gliding into place.
+        let mut kb_favs_seen = rsoverlay_core::kbfav::KbFavourites::default();
+        let mut kb_glide: Option<crate::vr_logic::Glide> = None;
         // VR keyboard → RSOverlay's own text fields: events typed this
         // frame go to the panel whose field has focus (1 = dashboard,
         // WIN0.. = widget groups), delivered on its next render.
@@ -1134,6 +1138,11 @@ mod imp {
         let mut win_seq = 0u32;
         let mut next_group = 0u32;
         let mut typing_sounds = rsoverlay_audio::typing::TypingSounds::new();
+        // The system mic mute (wrist button, binding, voice typing). A mute
+        // a crashed run left behind is undone on its first tick; the hold
+        // modes put the mic back when `dev_view` drops at exit.
+        dev_view.mic_start();
+        let mut mic_down = [false; 2];
         // Voice typing (keyboard mic) and VRChat's mute state for it.
         let mut dictation = crate::dictation::Dictation::new();
         let mute_watch = osc
@@ -1156,6 +1165,13 @@ mod imp {
         // layout-verified compositor table is used; None = no VR stats.
         let compositor = vr.compositor().map_err(|e| info!("frame stats unavailable: {e}")).ok();
         let mut last_perf: Option<Instant> = None;
+        // Session stats: cable turns, distance walked (raw tracking space,
+        // sampled ~30 Hz), dropped / reprojected frames (read with the
+        // frame timings above). Fixed-size state, nothing allocated.
+        let mut session = rsoverlay_core::session::Session::default();
+        let mut last_head: Option<Instant> = None;
+        let mut last_identity: Option<Instant> = None;
+        let mut identity_logged = String::new();
         // Headset pixels per radian (auto resolution, Readable size).
         let mut px_per_rad: Option<f32> = None;
         // Head-locked toast panel, shown only while toasts are up.
@@ -1308,7 +1324,18 @@ mod imp {
             // Dedicated right / middle click buttons (pressed = clicking).
             let mut direct = [(false, false); 2];
             let mut toggle_edit = false;
+            // Mic binding: its level drives toggle / push-to-talk; the hand
+            // whose button just changed gets the haptic tick below.
+            let mut mic_changed: Option<Hand> = None;
             if let Some(a) = &actions {
+                for hand in [Hand::Left, Hand::Right] {
+                    let down = a[hand_slot(hand)].mic;
+                    if down != mic_down[hand_slot(hand)] {
+                        mic_down[hand_slot(hand)] = down;
+                        mic_changed = Some(hand);
+                    }
+                }
+                dev_view.mic_set_held(mic_down.iter().any(|d| *d));
                 for c in controllers.iter_mut() {
                     let h = &a[hand_slot(c.hand)];
                     // Clicks at the Click point of the pull (or the
@@ -2548,6 +2575,35 @@ mod imp {
                 }
                 kb.set_visible(&overlay, dev_view.show_keyboard);
             }
+            // ── Keyboard favourites: the list follows the saved set (also
+            // edited in Settings), and an applied favourite glides in.
+            if dev_view.kb_favs != kb_favs_seen {
+                kb_favs_seen = dev_view.kb_favs.clone();
+                keyboard.favs = kb_favs_seen.list.iter().map(|f| rsoverlay_ui::vrkeyboard::FavRow { name: f.name.clone(), summary: f.summary() }).collect();
+                if keyboard.fav_current.is_some_and(|i| i >= keyboard.favs.len()) {
+                    keyboard.fav_current = None;
+                }
+                kb.last_render = f64::NEG_INFINITY;
+            }
+            if let Some(gl) = kb_glide {
+                if grab.as_ref().is_some_and(|g| g.panel == 2) {
+                    // Picked up mid-glide: it's yours now.
+                    kb_glide = None;
+                } else {
+                    let (p, w, done) = gl.at(time);
+                    let _ = overlay.set_transform_absolute(kb.handle, &from_affine(&p));
+                    if done || (w - kb.width_m).abs() > 1e-4 {
+                        kb.set_width(&overlay, w);
+                    }
+                    kb_pose = Some(p);
+                    if done {
+                        kb_glide = None;
+                    }
+                }
+            }
+            if released == Some(2) {
+                keyboard.fav_current = None;
+            }
             // Which RSOverlay panel has a focused text field (if any)?
             let text_target = if dash.visible && dash.egui.ctx.wants_keyboard_input() {
                 Some(1)
@@ -2581,9 +2637,11 @@ mod imp {
             }
             // Closing the keyboard ends a recording (it's transcribed).
             if !dev_view.show_keyboard && dictation.recording() {
-                let prefs = crate::dictation::VoicePrefs { model: dev_view.kb_prefs.voice_model, compute: dev_view.kb_prefs.voice_compute, mic: &dev_view.kb_prefs.mic, mute_vrchat: dev_view.kb_prefs.mute_vrchat };
-                dictation.toggle(&prefs, osc_pair);
+                dictation.press(&mut dev_view, osc_pair);
             }
+            // The system mic stays open exactly while a recording runs
+            // (it also ends by itself at the time limit).
+            dictation.sync_mic(&mut dev_view);
             keyboard.dictation = dictation.state();
             let kb_busy = sampled_busy(&kb_samples) || hud.is_some_and(|h| h.0 == 2) || kb.last_render == f64::NEG_INFINITY || internal || dictation.recording();
             if kb.visible && kb.due(time, kb_busy) {
@@ -2620,8 +2678,7 @@ mod imp {
                     dev_view.send_chat(msg);
                 }
                 if kf.mic {
-                    let prefs = crate::dictation::VoicePrefs { model: dev_view.kb_prefs.voice_model, compute: dev_view.kb_prefs.voice_compute, mic: &dev_view.kb_prefs.mic, mute_vrchat: dev_view.kb_prefs.mute_vrchat };
-                    dictation.toggle(&prefs, osc_pair);
+                    dictation.press(&mut dev_view, osc_pair);
                 }
                 if !kf.text.is_empty() {
                     typed.extend(kf.text);
@@ -2629,6 +2686,52 @@ mod imp {
                 }
                 if kf.close {
                     dev_view.show_keyboard = false;
+                }
+                match kf.fav {
+                    Some(rsoverlay_ui::vrkeyboard::FavAction::Save) => {
+                        if let Some(p) = kb_pose {
+                            let fav = rsoverlay_core::kbfav::KbFavourite {
+                                name: String::new(),
+                                pose: from_affine(&p).m,
+                                width: kb.width_m,
+                                size: keyboard.layout.into(),
+                                opacity: dev_view.kb_prefs.opacity,
+                                pinned: keyboard.locked_pos,
+                                auto_repeat: keyboard.auto_repeat,
+                                vrchat: keyboard.vrchat,
+                            };
+                            keyboard.fav_current = dev_view.kb_favs.add(fav);
+                        }
+                    }
+                    Some(rsoverlay_ui::vrkeyboard::FavAction::Delete(i)) => {
+                        dev_view.kb_favs.remove(i);
+                        keyboard.fav_current = match keyboard.fav_current {
+                            Some(c) if c == i => None,
+                            Some(c) if c > i => Some(c - 1),
+                            c => c,
+                        };
+                    }
+                    // Never while it's being grabbed.
+                    Some(rsoverlay_ui::vrkeyboard::FavAction::Apply(i)) if !grab.as_ref().is_some_and(|g| g.panel == 2) => {
+                        if let Some(f) = dev_view.kb_favs.list.get(i) {
+                            keyboard.layout = f.size.into();
+                            keyboard.locked_pos = f.pinned;
+                            keyboard.auto_repeat = f.auto_repeat;
+                            keyboard.vrchat = f.vrchat;
+                            dev_view.kb_prefs.opacity = f.opacity.clamp(0.2, 1.0);
+                            let to = to_affine(&HmdMatrix34_t { m: f.pose });
+                            match kb_pose.filter(|_| !dev_view.reduce_motion) {
+                                Some(from) => kb_glide = Some(crate::vr_logic::Glide { from, to, w0: kb.width_m, w1: f.width, t0: time }),
+                                None => {
+                                    let _ = overlay.set_transform_absolute(kb.handle, &from_affine(&to));
+                                    kb.set_width(&overlay, f.width);
+                                    kb_pose = Some(to);
+                                }
+                            }
+                            keyboard.fav_current = Some(i);
+                        }
+                    }
+                    _ => {}
                 }
             }
 
@@ -3397,8 +3500,19 @@ mod imp {
                 }
             }
             crate::preview::play_alert_sounds(&mut dev_view);
+            for e in crate::preview::play_mic_cues(&mut dev_view) {
+                // A press of the binding ticks the hand that pressed it
+                // (a wrist click already gets the usual click tick).
+                if let (rsoverlay_audio::micmute::Cause::Input, Some(h), Some(i)) = (e.cause, mic_changed, &input) {
+                    i.haptic(h, 0.012, 0.5 * dev_view.pointer.haptics);
+                }
+            }
             if last_perf.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
                 last_perf = Some(Instant::now());
+                if let Some(c) = compositor.as_ref() {
+                    let r = c.cumulative_stats();
+                    session.compositor(rsoverlay_core::session::Cumulative { pid: r.pid, presents: r.presents, dropped: r.dropped, reprojected: r.reprojected });
+                }
                 px_per_rad = system.as_ref().and_then(|s| s.pixels_per_radian());
                 let hz = system.as_ref().and_then(|s| s.display_hz());
                 dev_view.vr_perf = compositor.as_ref().zip(hz).and_then(|(c, hz)| {
@@ -3410,6 +3524,31 @@ mod imp {
                     rsoverlay_core::perf::summarize(&frames, hz)
                 });
             }
+            // Session stats.
+            if dev_view.take_session_reset() {
+                session.reset();
+                info!("session stats reset");
+            }
+            if let Some(sys) = system.as_ref() {
+                if last_head.is_none_or(|t| t.elapsed() >= Duration::from_millis(33)) {
+                    last_head = Some(Instant::now());
+                    session.head(time, sys.raw_hmd_pose().as_ref());
+                }
+                // Wireless or not: asked until the headset names itself, then rarely.
+                if last_identity.is_none_or(|t| t.elapsed() >= Duration::from_secs(10)) {
+                    last_identity = Some(Instant::now());
+                    let id = sys.hmd_identity();
+                    if !id.is_empty() {
+                        session.wireless = rsoverlay_core::session::wireless(&id);
+                        if id != identity_logged {
+                            info!("headset {id:?}: {}", if session.wireless { "wireless, no cable turn counter" } else { "wired, counting cable turns" });
+                            identity_logged = id;
+                        }
+                    }
+                }
+            }
+            dev_view.session = Some(session.snapshot());
+            prof.mark("session");
             let want_toasts = dev_view.has_toasts() && hmd.is_some();
             if want_toasts {
                 let place = (dev_view.notif.size_m, dev_view.notif.offset_y, dev_view.notif.distance_m);
@@ -3483,6 +3622,8 @@ mod imp {
         // write may still be pending, and the session should be exact.
         persister.tick(&crate::preview::config_from_dev_view(&dev_view, &config_base));
         persister.flush();
+        // Hold to talk / hold to mute: the mic goes back to how it was.
+        dev_view.mic_shutdown();
         if session_pending.is_none() && favorite_pending.is_none() {
             let kbp = kb.visible.then_some(kb_pose).flatten().map(|p| (p, kb.width_m));
             dev_view.layouts.last_session = Some(capture_layout(&wins, kbp));

@@ -265,6 +265,16 @@ pub struct FrameSample {
     pub dropped: u32,
 }
 
+/// The counters of `Compositor_CumulativeStats` that session stats use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CumulativeStats {
+    /// The game the counters belong to (0 = none).
+    pub pid: u32,
+    pub presents: u32,
+    pub dropped: u32,
+    pub reprojected: u32,
+}
+
 pub struct Compositor<'a> {
     table: *const sys::IVRCompositorFnTable,
     _parent: std::marker::PhantomData<&'a OpenVr>,
@@ -288,6 +298,15 @@ impl<'a> Compositor<'a> {
         // TrackedDevicePose_t (plain data, zero is valid).
         let r = unsafe { ((*self.table).GetLastPoseForTrackedDeviceIndex)(index, &mut render, &mut game) };
         (r == 0 && render.bPoseIsValid).then_some(render.mDeviceToAbsoluteTracking)
+    }
+
+    /// SteamVR's cumulative frame counters for the running game.
+    pub fn cumulative_stats(&self) -> CumulativeStats {
+        let mut s = sys::Compositor_CumulativeStats::default();
+        // SAFETY: IVRCompositor_029 slot 13 (pinned in sys.rs); `s` is a
+        // valid out-struct of the stated size.
+        unsafe { ((*self.table).GetCumulativeStats)(&mut s, std::mem::size_of::<sys::Compositor_CumulativeStats>() as u32) };
+        CumulativeStats { pid: s.m_nPid, presents: s.m_nNumFramePresents, dropped: s.m_nNumDroppedFrames, reprojected: s.m_nNumReprojectedFrames }
     }
 
     /// The last `n` frames (newest first), at most 128.
@@ -701,6 +720,27 @@ impl<'a> System<'a> {
         (w > 0 && span.is_finite() && span > 0.1).then(|| w as f32 / span)
     }
 
+    /// The headset's pose in raw, uncalibrated space (playspace offsets and
+    /// recenters don't move it), only while tracking is fully OK. One pose
+    /// fetched, nothing allocated.
+    pub fn raw_hmd_pose(&self) -> Option<[[f32; 4]; 3]> {
+        let mut pose: sys::TrackedDevicePose_t = unsafe { std::mem::zeroed() };
+        // SAFETY: IVRSystem slot 11 (pinned); one pose, device 0 (the HMD).
+        unsafe { (self.table().GetDeviceToAbsoluteTrackingPose)(sys::ETrackingUniverseOrigin_RawAndUncalibrated, 0.0, &mut pose, 1) };
+        (pose.bPoseIsValid && pose.bDeviceIsConnected && pose.eTrackingResult == sys::ETrackingResult_Running_OK).then_some(pose.mDeviceToAbsoluteTracking.m)
+    }
+
+    /// The headset's model, manufacturer and type, lower-cased and joined
+    /// (for spotting headsets by name).
+    pub fn hmd_identity(&self) -> String {
+        [sys::Prop_ModelNumber_String, sys::Prop_ManufacturerName_String, sys::Prop_ControllerType_String]
+            .iter()
+            .filter_map(|&p| self.string_prop(0, p))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    }
+
     /// Headset refresh rate (Hz), if the HMD reports it.
     pub fn display_hz(&self) -> Option<f32> {
         self.float_prop(0, sys::Prop_DisplayFrequency_Float).filter(|hz| *hz > 1.0)
@@ -922,6 +962,9 @@ pub struct HandInput {
     pub middle_click: bool,
     /// Rising edge of the edit-mode toggle (double-press left A / X).
     pub toggle_edit: bool,
+    /// The mic mute / push-to-talk action is down (level). Unbound by
+    /// default: bind it in SteamVR's controller bindings.
+    pub mic: bool,
     /// SteamVR's per-controller pointing pose (/pose/tip) — where the
     /// laser should come from. None if the binding/pose is inactive.
     pub aim: Option<HmdMatrix34_t>,
@@ -941,6 +984,7 @@ pub struct Input<'a> {
     right_click: sys::VRActionHandle_t,
     middle_click: sys::VRActionHandle_t,
     toggle_edit: sys::VRActionHandle_t,
+    mic: sys::VRActionHandle_t,
     haptic: sys::VRActionHandle_t,
     pointer: sys::VRActionHandle_t,
     hands: [sys::VRInputValueHandle_t; 2],
@@ -1037,6 +1081,7 @@ impl OpenVr {
                 right_click: handle("/actions/rsoverlay/in/RightClick")?,
                 middle_click: handle("/actions/rsoverlay/in/MiddleClick")?,
                 toggle_edit: handle("/actions/rsoverlay/in/ToggleEditMode")?,
+                mic: handle("/actions/rsoverlay/in/MicMute")?,
                 haptic: handle("/actions/rsoverlay/out/Haptic")?,
                 pointer: handle("/actions/rsoverlay/in/Pointer")?,
                 hands,
@@ -1101,6 +1146,7 @@ impl Input<'_> {
                 right_click: on(self.right_click),
                 middle_click: on(self.middle_click),
                 toggle_edit: edit.bActive && edit.bState && edit.bChanged,
+                mic: on(self.mic),
                 aim,
             }
         })

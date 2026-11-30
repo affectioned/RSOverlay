@@ -360,6 +360,11 @@ pub struct DevView {
     pub xso: crate::xso_import::XsoImport,
     /// SteamVR frame stats (VR shell only; `None` on the desktop).
     pub vr_perf: Option<rsoverlay_core::perf::VrPerf>,
+    /// Session stats (VR shell only): cable turns, distance walked,
+    /// dropped / reprojected frames.
+    pub session: Option<rsoverlay_core::session::SessionStats>,
+    /// The user asked to reset the session stats (the VR loop takes it).
+    pub session_reset: bool,
     /// Battery card: device icons from the user's SteamVR install.
     pub steamvr_icons: bool,
     /// What the presence shares.
@@ -370,6 +375,15 @@ pub struct DevView {
     pub macros: crate::macros::MacroDeck,
     pub show_volume: bool,
     volume: crate::volume::VolumeCard,
+    /// Settings › Microphone (mute mode, cue sound, voice typing).
+    pub mic_cfg: rsoverlay_core::config::MicCfg,
+    /// The system mic mute (None until the app starts it, so screenshots
+    /// and tests never touch the real microphone).
+    mic: Option<rsoverlay_audio::micmute::SystemMicController>,
+    /// Mute changes not yet announced (sound + haptic) by the app.
+    mic_events: Vec<rsoverlay_audio::micmute::MicEvent>,
+    /// Screenshots: show the mic as muted (`Some(true)`) / live.
+    pub demo_mic: Option<bool>,
     pub show_system: bool,
     system: crate::system::SystemCard,
     /// Current dashboard page (nav rail selection).
@@ -465,6 +479,8 @@ pub struct DevView {
     pub wrist_compact: u32,
     /// VR keyboard look + typing sounds (Settings › Keyboard).
     pub kb_prefs: KeyboardPrefs,
+    /// Saved keyboard set-ups (the star on the VR keyboard's bar).
+    pub kb_favs: rsoverlay_core::kbfav::KbFavourites,
     /// XSO-style knobs: cursor smoothing 0..1, scroll speed multiplier.
     pub cursor_smoothing: f32,
     pub scroll_speed: f32,
@@ -524,6 +540,8 @@ impl Default for DevView {
             toasts_external: false,
             discord_presence: true,
             vr_perf: None,
+            session: None,
+            session_reset: false,
             updates: Default::default(),
             xso: Default::default(),
             focus_mode: false,
@@ -542,6 +560,10 @@ impl Default for DevView {
             macros: crate::macros::MacroDeck::default(),
             show_volume: true,
             volume: crate::volume::VolumeCard::default(),
+            mic_cfg: Default::default(),
+            mic: None,
+            mic_events: Vec::new(),
+            demo_mic: None,
             show_system: true,
             system: crate::system::SystemCard::default(),
             page: crate::shell::Page::default(),
@@ -597,6 +619,7 @@ impl Default for DevView {
             wrist_buttons: crate::wrist::compact::DEFAULT_ACTIONS,
             wrist_compact: rsoverlay_core::config::DEFAULT_WRIST_COMPACT,
             kb_prefs: KeyboardPrefs::default(),
+            kb_favs: Default::default(),
             cursor_smoothing: 0.0,
             scroll_speed: 1.0,
             pointer: PointerPrefs::default(),
@@ -689,6 +712,11 @@ impl DevView {
     }
 
     /// Any toast on screen (VR shows its toast panel only then).
+    /// Reset button pressed anywhere (wrist chip, settings, PC performance card).
+    pub fn take_session_reset(&mut self) -> bool {
+        std::mem::take(&mut self.session_reset) | std::mem::take(&mut self.system.session_reset)
+    }
+
     pub fn has_toasts(&self) -> bool {
         !self.toasts.is_empty()
     }
@@ -778,7 +806,7 @@ impl DevView {
         }
         crate::widgets::frame(ctx, tabs, active, attach, linked, pinned, accent, |ui, k| match k {
             K::NowPlaying => media_card(ui, self.media.as_ref(), accent),
-            K::System => self.system.show(ui, self.vr_perf.as_ref(), accent),
+            K::System => self.system.show(ui, self.vr_perf.as_ref(), self.session.as_ref(), accent),
             K::Volume => self.volume.show(ui, accent),
             K::Battery => crate::battery::card(ui, &self.batteries, &mut self.battery_hidden, &self.battery_est, &mut self.battery_warn_pct, &mut self.battery_sound, &mut self.steamvr_icons, &mut self.battery_osc, accent),
             K::Macros => self.macros.card(ui, injector, accent),
@@ -812,6 +840,79 @@ impl DevView {
         }
     }
 
+    /// Screenshots: made-up volume apps and audio devices, with the
+    /// output list (or the input list) dropped down.
+    pub fn set_demo_audio(&mut self, open: Option<rsoverlay_audio::devices::Flow>) {
+        self.volume.set_demo(open);
+    }
+
+    /// Start the system mic mute (VR and the desktop app; not
+    /// screenshots or tests). A mute a previous run left behind is
+    /// undone on its first tick.
+    pub fn mic_start(&mut self) {
+        if self.mic.is_none() {
+            self.mic = Some(rsoverlay_audio::micmute::system_controller(self.mic_cfg.mode));
+        }
+    }
+
+    /// What the wrist's Mic button shows (None: no mic, or not started).
+    pub fn mic_status(&self) -> Option<rsoverlay_audio::micmute::MicStatus> {
+        if let Some(muted) = self.demo_mic {
+            return Some(rsoverlay_audio::micmute::MicStatus { present: true, muted, device: "Demo microphone".into() });
+        }
+        self.mic.as_ref().map(|m| m.status())
+    }
+
+    /// Clean exit: the hold modes put the mic back as they found it (a
+    /// drop does the same; this makes the moment explicit).
+    pub fn mic_shutdown(&mut self) {
+        if let Some(m) = &mut self.mic {
+            m.shutdown();
+        }
+    }
+
+    /// The Mic binding's level (SteamVR input), every frame.
+    pub fn mic_set_held(&mut self, held: bool) {
+        if let Some(m) = &mut self.mic {
+            m.set_held(held);
+        }
+    }
+
+    /// Mute changes since the last call, for the sound and haptic tick.
+    pub fn take_mic_events(&mut self) -> Vec<rsoverlay_audio::micmute::MicEvent> {
+        std::mem::take(&mut self.mic_events)
+    }
+
+    /// Voice typing is about to record: open the mic if it is muted, or
+    /// say why not. Pair with [`Self::voice_sync`].
+    pub fn voice_begin(&mut self) -> Result<(), String> {
+        let muted = self.mic_status().is_some_and(|s| s.present && s.muted);
+        if muted && !self.mic_cfg.voice_unmute {
+            return Err("Your mic is muted. Unmute it on the wrist, or let voice typing do it in Settings > Microphone.".into());
+        }
+        if let Some(m) = &mut self.mic {
+            m.set_voice_active(true);
+        }
+        Ok(())
+    }
+
+    /// Per frame (and after a stop): the mic stays open exactly while
+    /// voice typing records.
+    pub fn voice_sync(&mut self, recording: bool) {
+        if let Some(m) = &mut self.mic {
+            m.set_voice_active(recording);
+        }
+    }
+
+    /// Mode changes from Settings reach the controller; its changes are
+    /// queued for the app.
+    pub fn tick_mic(&mut self) {
+        if let Some(m) = &mut self.mic {
+            m.set_mode(self.mic_cfg.mode);
+            self.mic_events.extend(m.tick());
+        }
+    }
+
     pub fn wrist_ui(&mut self, ctx: &egui::Context) -> crate::wrist::WristAction {
         self.tick_state(ctx);
         // Estimates line up with the batteries actually shown.
@@ -839,7 +940,9 @@ impl DevView {
         use crate::wrist::compact as wc;
         let wants_sys = self.wrist_editing || self.wrist_expanded || self.wrist_compact & (wc::PERF | wc::RAM | wc::VRAM) != 0;
         let sys = if wants_sys { self.system.snapshot() } else { None };
+        let mic_status = self.mic_status();
         let data = crate::wrist::WristData {
+            mic: mic_status.as_ref().filter(|m| m.present).map(|m| crate::wrist::MicShown { muted: m.muted, mode: self.mic_cfg.mode, device: &m.device }),
             batteries: &shown_batteries,
             estimates: &est,
             title: media.map(|m| m.title.as_str()),
@@ -868,9 +971,13 @@ impl DevView {
             editing: self.wrist_editing,
             system: sys.as_ref(),
             vr_perf: self.vr_perf.as_ref(),
+            session: self.session.as_ref(),
             unread: self.unread,
         };
         let act = crate::wrist::show(ctx, &data);
+        if act.reset_session {
+            self.session_reset = true;
+        }
         if act.toggle_more {
             self.wrist_expanded = !self.wrist_expanded;
         }
@@ -885,6 +992,11 @@ impl DevView {
                     Some(pid) => self.volume.mixer().set_app_volume(pid, v),
                     None => self.volume.mixer().set_master_volume(v),
                 }
+            }
+        }
+        if act.toggle_mic {
+            if let Some(m) = &mut self.mic {
+                m.click();
             }
         }
         if act.toggle_focus {
@@ -1013,59 +1125,64 @@ impl DevView {
                         Some("window-input")
                     }
                     5 => {
-                        keyboard_card(ui, &mut self.kb_prefs, accent);
+                        keyboard_card(ui, &mut self.kb_prefs, &mut self.kb_favs, accent);
                         Some("keyboard")
                     }
                     6 => {
+                        let st = self.mic_status();
+                        microphone_card(ui, &mut self.mic_cfg, st.as_ref(), &mut self.bindings_requested, accent);
+                        Some("microphone")
+                    }
+                    7 => {
                         accessibility_card(ui, &mut self.cursor_smoothing, &mut self.vr_ui_scale, &mut self.vr_show_lasers, &mut self.vr_laser_angle, &mut self.vr_pointer_size, &mut self.reduce_motion, accent);
                         Some("accessibility")
                     }
-                    7 => {
+                    8 => {
                         wrist_look_card(ui, &mut self.clock_format, &mut self.date_format, &mut self.wrist_bg, &mut self.media_theme, accent);
                         Some("wrist-look")
                     }
-                    8 => {
-                        wrist_toolbar_card(ui, &mut self.wrist_buttons, &mut self.wrist_compact, accent);
+                    9 => {
+                        wrist_toolbar_card(ui, &mut self.wrist_buttons, &mut self.wrist_compact, self.session.is_some().then_some(&mut self.session_reset), accent);
                         Some("wrist-toolbar")
                     }
-                    9 => {
+                    10 => {
                         notifications_card(ui, &mut self.notif, &mut self.pending_sounds, accent);
                         Some("notifications")
                     }
-                    10 => {
+                    11 => {
                         self.night_light.card(ui, minute_of_day(), accent);
                         Some("night-light")
                     }
-                    11 => {
+                    12 => {
                         gamepad_card(ui, &mut self.gamepad, self.gamepad_held, &mut self.gamepad_capture, accent);
                         Some("gamepad")
                     }
-                    12 => {
+                    13 => {
                         self.updates.card(ui, accent);
                         Some("updates")
                     }
-                    13 => {
+                    14 => {
                         self.xso.card(ui, accent);
                         Some("import")
                     }
-                    14 => {
+                    15 => {
                         discord_card(ui, &mut self.discord_presence, &mut self.discord, accent);
                         Some("discord")
                     }
-                    15 => {
+                    16 => {
                         let snap = self.system.snapshot();
                         performance_card(ui, snap.as_ref(), self.frame_ms, &self.frame_ms_hist, self.last_fps, self.notifications_received, accent);
                         Some("stats")
                     }
-                    16 => {
+                    17 => {
                         placement_card(ui, &mut self.placement, accent);
                         Some("placement")
                     }
-                    17 => {
+                    18 => {
                         let _ = admin_card(ui, &mut self.run_as_admin, self.elevated, accent);
                         Some("administrator")
                     }
-                    18 => {
+                    19 => {
                         let _ = reset_card(ui, &mut self.reset_armed_at);
                         Some("reset")
                     }
@@ -1119,6 +1236,7 @@ impl DevView {
     fn tick_state(&mut self, ctx: &egui::Context) {
         crate::laser::set_cursor_scale(self.vr_pointer_size);
         crate::locale::set_formats(&self.clock_format, &self.date_format);
+        self.tick_mic();
         self.wrist_bg.tick();
         if let Some(v) = self.updates.take_updated_notice() {
             self.push_notification(Notification {
@@ -1393,7 +1511,7 @@ impl DevView {
                         l.add_space(theme::GUTTER);
                     }
                     if self.show_system {
-                        self.system.show(l, self.vr_perf.as_ref(), accent);
+                        self.system.show(l, self.vr_perf.as_ref(), self.session.as_ref(), accent);
                         l.add_space(theme::GUTTER);
                     }
                     if self.show_volume {
@@ -1501,7 +1619,10 @@ impl DevView {
                     l.add_space(theme::GUTTER);
                     window_input_card(l, &mut self.pointer, accent);
                     l.add_space(theme::GUTTER);
-                    keyboard_card(l, &mut self.kb_prefs, accent);
+                    keyboard_card(l, &mut self.kb_prefs, &mut self.kb_favs, accent);
+                    l.add_space(theme::GUTTER);
+                    let st = self.mic_status();
+                    microphone_card(l, &mut self.mic_cfg, st.as_ref(), &mut self.bindings_requested, accent);
                     l.add_space(theme::GUTTER);
                     accessibility_card(l, &mut self.cursor_smoothing, &mut self.vr_ui_scale, &mut self.vr_show_lasers, &mut self.vr_laser_angle, &mut self.vr_pointer_size, &mut self.reduce_motion, accent);
                     // Right column: beside the left one, or below it when narrow.
@@ -1510,7 +1631,7 @@ impl DevView {
                     let r = &mut r;
                     wrist_look_card(r, &mut self.clock_format, &mut self.date_format, &mut self.wrist_bg, &mut self.media_theme, accent);
                     r.add_space(theme::GUTTER);
-                    wrist_toolbar_card(r, &mut self.wrist_buttons, &mut self.wrist_compact, accent);
+                    wrist_toolbar_card(r, &mut self.wrist_buttons, &mut self.wrist_compact, self.session.is_some().then_some(&mut self.session_reset), accent);
                     r.add_space(theme::GUTTER);
                     notifications_card(r, &mut self.notif, &mut self.pending_sounds, accent);
                     r.add_space(theme::GUTTER);
@@ -1951,7 +2072,7 @@ fn wrist_look_card(
 
 /// What the wrist shows. Modules and status chips up front; the button
 /// lists fold away (they're also editable in VR: More, then Edit).
-fn wrist_toolbar_card(ui: &mut egui::Ui, mask: &mut u16, compact: &mut u32, accent: egui::Color32) {
+fn wrist_toolbar_card(ui: &mut egui::Ui, mask: &mut u16, compact: &mut u32, session_reset: Option<&mut bool>, accent: egui::Color32) {
     use crate::wrist::compact as c;
     theme::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -1993,6 +2114,18 @@ fn wrist_toolbar_card(ui: &mut egui::Ui, mask: &mut u16, compact: &mut u32, acce
         });
         if ui.small_button("Default compact set").clicked() {
             *compact = rsoverlay_core::config::DEFAULT_WRIST_COMPACT;
+        }
+        // Session stats exist only in the VR shell.
+        if let Some(reset) = session_reset {
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button("Reset session stats")
+                    .on_hover_text("Start the cable turns, distance walked and dropped / reprojected frame counts from zero (on the wrist, hold one of those chips)")
+                    .clicked()
+                {
+                    *reset = true;
+                }
+            });
         }
     });
 }
@@ -2043,7 +2176,7 @@ impl Default for KeyboardPrefs {
     }
 }
 
-fn keyboard_card(ui: &mut egui::Ui, kb: &mut KeyboardPrefs, accent: egui::Color32) {
+fn keyboard_card(ui: &mut egui::Ui, kb: &mut KeyboardPrefs, favs: &mut rsoverlay_core::kbfav::KbFavourites, accent: egui::Color32) {
     theme::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         card_header(ui, icons::KEYBOARD, "Keyboard", accent);
@@ -2088,8 +2221,46 @@ fn keyboard_card(ui: &mut egui::Ui, kb: &mut KeyboardPrefs, accent: egui::Color3
             ));
         });
         ui.add_space(8.0);
+        keyboard_favourites(ui, favs);
+        ui.add_space(8.0);
         voice_typing(ui, kb);
     });
+}
+
+/// Settings › Keyboard: the saved favourites (saved and switched with the
+/// star on the VR keyboard's bar): rename and delete here.
+fn keyboard_favourites(ui: &mut egui::Ui, favs: &mut rsoverlay_core::kbfav::KbFavourites) {
+    ui.label(theme::body_muted("Favourites")).on_hover_text(
+        "Saved keyboard set-ups: where it floats, its size and layout, opacity, pin, repeat and VRChat mode. In VR, tap the star on the keyboard's bar to save the current one or switch.",
+    );
+    if favs.list.is_empty() {
+        ui.label(theme::caption("None yet. In VR, put the keyboard where you like it, then tap the star on its bar and Save."));
+        return;
+    }
+    let mut delete = None;
+    for i in 0..favs.list.len() {
+        ui.horizontal(|ui| {
+            // Edit a draft and commit on focus loss, so an empty or taken
+            // name never fights the typing.
+            let id = ui.id().with(("kb-fav-name", i));
+            let mut draft: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_else(|| favs.list[i].name.clone());
+            let r = ui.add(egui::TextEdit::singleline(&mut draft).desired_width(170.0).char_limit(rsoverlay_core::kbfav::MAX_NAME));
+            if r.changed() {
+                ui.data_mut(|d| d.insert_temp(id, draft.clone()));
+            }
+            if r.lost_focus() {
+                favs.rename(i, &draft);
+                ui.data_mut(|d| d.remove::<String>(id));
+            }
+            ui.label(theme::caption(&favs.list[i].summary()));
+            if ui.small_button("Delete").clicked() {
+                delete = Some(i);
+            }
+        });
+    }
+    if let Some(i) = delete {
+        favs.remove(i);
+    }
 }
 
 /// Settings › Keyboard: voice typing (the mic button on the keyboard).
@@ -2150,6 +2321,44 @@ fn voice_typing(ui: &mut egui::Ui, kb: &mut KeyboardPrefs) {
     ui.checkbox(&mut kb.mute_vrchat, "Mute VRChat while dictating").on_hover_text(
         "Mutes your VRChat mic while you dictate and unmutes it after, so the world doesn't hear you (VRChat OSC on, Toggle Voice). Listens on VRChat's OSC output port 9001: turn this off if another OSC app needs that port.",
     );
+}
+
+/// Settings › Microphone: what the wrist Mic button and its SteamVR
+/// binding do.
+fn microphone_card(ui: &mut egui::Ui, cfg: &mut rsoverlay_core::config::MicCfg, status: Option<&rsoverlay_audio::micmute::MicStatus>, bindings: &mut bool, accent: egui::Color32) {
+    use rsoverlay_core::config::MicMode;
+    theme::card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_header(ui, icons::MIC, "Microphone", accent);
+        ui.add_space(6.0);
+        ui.label(theme::body_muted("Mutes your Windows microphone itself, so Discord, VRChat and every other app go silent at once."));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(theme::body_muted("Mode"));
+            for (m, tip) in [
+                (MicMode::Toggle, "Press to mute, press again to unmute. RSOverlay leaves the mute as you set it, also when it closes."),
+                (MicMode::HoldToTalk, "Push-to-talk: the mic is muted except while you hold the Mic binding. Clicking the wrist button leaves it open until you click again. When RSOverlay closes, the mic goes back to how it was before."),
+                (MicMode::HoldToMute, "Push-to-mute: the mic is live except while you hold the Mic binding. Clicking the wrist button keeps it muted until you click again. When RSOverlay closes, the mic goes back to how it was before."),
+            ] {
+                let sel = cfg.mode == m;
+                if ui.selectable_label(sel, egui::RichText::new(m.label()).color(if sel { theme::BG_ROOT } else { theme::FG_MUTED })).on_hover_text(tip).clicked() {
+                    cfg.mode = m;
+                }
+            }
+        });
+        ui.checkbox(&mut cfg.sounds, "Sound on mute / unmute")
+            .on_hover_text("A short soft chime, falling when the mic mutes and rising when it opens. Uses the alert volume (Settings > Notifications); silent at 0.");
+        ui.checkbox(&mut cfg.voice_unmute, "Voice typing opens a muted mic")
+            .on_hover_text("While you dictate on the VR keyboard the mic is unmuted, then muted again. Note that Discord and the game hear it open meanwhile. Off: voice typing asks you to unmute first.");
+        if let Some(s) = status {
+            let text = if !s.present { "No microphone found".to_string() } else { format!("{}: {}", s.device, if s.muted { "muted" } else { "live" }) };
+            ui.label(theme::body_muted(&text));
+        }
+        ui.add_space(2.0);
+        ui.label(theme::body_muted("For a button on your controller, bind \"Microphone mute / push-to-talk\" in SteamVR's controller bindings (nothing is bound by default)."));
+        if ui.button("Controller bindings").on_hover_text("SteamVR's bindings screen for RSOverlay. Opens in VR.").clicked() {
+            *bindings = true;
+        }
+    });
 }
 
 /// Laser click helpers.
@@ -3161,5 +3370,33 @@ mod windows_button_tests {
         d.kb_hidden_with_windows = false;
         d.toggle_windows();
         assert!(!d.show_keyboard);
+    }
+}
+
+#[cfg(test)]
+mod mic_tests {
+    use super::DevView;
+
+    /// Voice typing and a system-muted mic: opens it (default) or asks
+    /// you to unmute first (setting off); a live mic is never an issue.
+    #[test]
+    fn voice_typing_on_a_muted_mic_follows_the_setting() {
+        let mut d = DevView { demo_mic: Some(true), ..Default::default() };
+        assert!(d.voice_begin().is_ok(), "opens the mic by default");
+        d.mic_cfg.voice_unmute = false;
+        let e = d.voice_begin().unwrap_err();
+        assert!(e.contains("muted") && e.contains("Settings"), "{e}");
+        d.demo_mic = Some(false);
+        assert!(d.voice_begin().is_ok(), "a live mic needs nothing");
+        d.demo_mic = None;
+        assert!(d.voice_begin().is_ok(), "no mic at all: nothing to say");
+    }
+
+    #[test]
+    fn the_wrist_shows_the_demo_mic_state_only_when_present() {
+        let d = DevView { demo_mic: Some(true), ..Default::default() };
+        let s = d.mic_status().unwrap();
+        assert!(s.present && s.muted);
+        assert!(DevView::default().mic_status().is_none(), "never started: the button is dimmed");
     }
 }
