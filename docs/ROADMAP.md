@@ -159,6 +159,36 @@ Ranked by value ÷ cost; full table in [XSO_PARITY.md](XSO_PARITY.md).
 
 See [XSO_PARITY.md](XSO_PARITY.md) › Remaining gaps.
 
+## Linux (next up)
+
+Moved ahead of translating the UI by the owner on 2026-12-01. Desktop
+Linux (x86_64) with SteamVR first, for all four rsvr-apps; native Steam
+Frame builds come after. Done app by app, smallest first, so the shared
+SteamVR-on-Linux plumbing is proven on the easy one:
+
+1. **RSPlayspace.** Its logic (rsp-core) is already platform-free. Needs:
+   the dashboard texture handed to SteamVR as Vulkan instead of D3D12, a
+   portable updater (HTTPS + SHA-256 instead of WinHTTP / CNG), SteamVR
+   registration paths, a lock file instead of the Windows mutex.
+2. **RSFaceTracking.** rsf-core is platform-free and the network sources
+   (Babble, ALVR, PICO, Steam Link, phone apps, VMC, BrokenEye, ETVR)
+   carry over. Windows-only vendor DLL sources (SRanipal, Vive Streaming,
+   Varjo) and Virtual Desktop's shared memory stay Windows-only. Same
+   Vulkan / updater work as RSPlayspace.
+3. **RSVR Setup.** Installs to ~/.local/share/rsvr-apps, .desktop
+   entries instead of Start menu shortcuts and the Apps list, Steam's
+   config under ~/.steam/steam/config.
+4. **RSOverlay** (largest). Screen capture via PipeWire +
+   xdg-desktop-portal on Wayland and XShm / XComposite on X11; input via
+   libei / uinput or XTest; audio and mic via PipeWire / PulseAudio;
+   system stats from /proc and the GPU vendors' tools. *OVR #1, the
+   single loudest OVRT ask.*
+
+Testing: CI builds and runs the unit tests on Linux for every change;
+SteamVR itself needs a Linux PC (the owner's or a tester's) for each app
+before its first Linux beta. Packaging: a tarball with the binary first;
+AppImage / Flatpak later if testers ask.
+
 ## Working in VR (productivity track)
 
 RSOverlay should be a daily driver for people who *work* in VR, not
@@ -227,13 +257,9 @@ OVRAS's keyboard tools (RSOverlay's keyboard already covers them).
 
 - **OpenXR path alongside OpenVR.** Opens the door for the flight-sim
   crowd on non-SteamVR runtimes. *OVR #2.*
-- **Linux / Wayland capture backend** via PipeWire + xdg-desktop-portal.
-  *OVR #1, the single loudest OVRT ask.*
-- **Linux, and running natively on the Steam Frame** (its own Linux,
-  with the PC's desktop streamed to it; XSOverlay shipped a preliminary
-  version in its 2026-11-30 .NET rewrite beta). Planned, but it needs far
-  more testing than the Windows build gets today, so not before the
-  Windows app is stable.
+- **Running natively on the Steam Frame** (its own Linux, arm64, with the
+  PC's desktop streamed to it; XSOverlay shipped a preliminary version in
+  its 2026-11-30 .NET rewrite beta). After the desktop Linux builds below.
 - **End-user customization beyond accent.** Density presets, layout
   grid override, per-panel opacity, saved "profiles" users can swap at
   runtime. VR text size already ships (Accessibility); groundwork is in
