@@ -181,9 +181,15 @@ fn devices_ui(ui: &mut egui::Ui, devices: &AudioDevices, refreshed_at: &mut f64,
                 let popup = ui.make_persistent_id(egui::Id::new(("audio-device", flow as u8))).with("popup");
                 ui.memory_mut(|m| m.open_popup(popup));
             }
+            // egui's ComboBox grows to fit its text instead of cutting it,
+            // so a long name ("Voicemeeter VAIO3 Input (VB-Audio
+            // Voicemeeter VAIO)") pushed the card under the next one
+            // (tester). Shorten it to the room there is.
+            let width = (ui.available_width() - 12.0).max(120.0);
+            let shown = fit_text(ui, &current, width - 28.0);
             egui::ComboBox::from_id_source(("audio-device", flow as u8))
-                .width((ui.available_width() - 12.0).max(120.0))
-                .selected_text(egui::RichText::new(current).color(theme::FG_PRIMARY))
+                .width(width)
+                .selected_text(egui::RichText::new(shown).color(theme::FG_PRIMARY))
                 .show_ui(ui, |ui| {
                     ui.set_min_width(280.0);
                     if list.is_empty() {
@@ -194,7 +200,9 @@ fn devices_ui(ui: &mut egui::Ui, devices: &AudioDevices, refreshed_at: &mut f64,
                             devices.set_default(flow, &d.id);
                         }
                     }
-                });
+                })
+                .response
+                .on_hover_text(&current);
         });
     }
     if let Some((text, at)) = message.clone() {
@@ -207,11 +215,47 @@ fn devices_ui(ui: &mut egui::Ui, devices: &AudioDevices, refreshed_at: &mut f64,
     }
 }
 
+/// `text` cut with "…" to fit `width` points in the button font.
+fn fit_text(ui: &egui::Ui, text: &str, width: f32) -> String {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let w = |t: &str| ui.fonts(|f| f.layout_no_wrap(t.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
+    if w(text) <= width {
+        return text.to_owned();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let t: String = chars.iter().collect::<String>().trim_end().to_owned() + "…";
+        if w(&t) <= width {
+            return t;
+        }
+    }
+    "…".to_owned()
+}
+
 /// "Speakers (Realtek)  ·  current" in the list.
 fn device_label(d: &Device) -> String {
     match (d.default, d.communications) {
         (true, _) => format!("{}  ·  current", d.name),
         (false, true) => format!("{}  ·  calls", d.name),
         _ => d.name.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn long_device_names_are_cut_to_fit() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let long = "Voicemeeter VAIO3 Input (VB-Audio Voicemeeter VAIO)";
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let w = |t: &str| ui.fonts(|f| f.layout_no_wrap(t.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
+                let cut = super::fit_text(ui, long, 150.0);
+                assert!(cut.ends_with('…') && w(&cut) <= 150.0, "{cut}");
+                assert_eq!(super::fit_text(ui, "Speakers", 150.0), "Speakers");
+            });
+        });
     }
 }
