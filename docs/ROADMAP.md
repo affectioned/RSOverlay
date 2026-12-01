@@ -260,6 +260,10 @@ OVRAS's keyboard tools (RSOverlay's keyboard already covers them).
 - **Running natively on the Steam Frame** (its own Linux, arm64, with the
   PC's desktop streamed to it; XSOverlay shipped a preliminary version in
   its 2026-11-30 .NET rewrite beta). After the desktop Linux builds below.
+  Bonus: apps streamed from the PC show a "?" icon in the Frame's
+  dashboard; apps running on the headset don't (Babble's Frame runtime has
+  its icon), so native builds fix that too. The Frame is also our only
+  real Linux SteamVR to test on (SSH; see the Linux section).
 - **End-user customization beyond accent.** Density presets, layout
   grid override, per-panel opacity, saved "profiles" users can swap at
   runtime. VR text size already ships (Accessibility); groundwork is in
