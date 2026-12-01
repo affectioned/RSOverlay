@@ -1,5 +1,6 @@
 //! Shared types and lifecycle primitives used across RSOverlay crates.
 
+pub mod bindings;
 pub mod config;
 pub mod kbfav;
 pub mod layouts;

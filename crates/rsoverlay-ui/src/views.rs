@@ -398,6 +398,11 @@ pub struct DevView {
     /// Set to true when the user clicks "Reset defaults" in the
     /// Appearance card. The main loop consumes it on the next tick.
     pub reset_requested: bool,
+    /// "Reset all bindings" confirmed (Settings › Reset); the shell resets
+    /// the config bindings, SteamVR's remembered choice and the binding files.
+    pub reset_bindings_requested: bool,
+    /// The shell finished that: the card says to restart RSOverlay.
+    pub bindings_reset_done: bool,
     /// "Controller bindings" in the VR card: open SteamVR's bindings
     /// screen for RSOverlay (VR mode consumes it).
     pub bindings_requested: bool,
@@ -496,6 +501,7 @@ pub struct DevView {
     /// Reset button armed at this egui time (two-step confirm — VR has
     /// no dialogs).
     reset_armed_at: Option<f64>,
+    reset_bindings_armed_at: Option<f64>,
     pub night_light: crate::nightlight::NightLight,
     /// Overlay colour multiplier (rgb) + opacity (a) for this frame;
     /// the app hands it to the compositor / preview shaders.
@@ -573,6 +579,9 @@ impl Default for DevView {
             unread: 0,
             language: crate::i18n::Lang::default(),
             reset_requested: false,
+            reset_bindings_requested: false,
+            bindings_reset_done: false,
+            reset_bindings_armed_at: None,
             bindings_requested: false,
             placement: Placement::default(),
             keyboard: crate::keyboard::Keyboard::default(),
@@ -1204,7 +1213,10 @@ impl DevView {
                         Some("administrator")
                     }
                     20 => {
-                        let _ = reset_card(ui, &mut self.reset_armed_at);
+                        let out = reset_card(ui, &mut self.reset_armed_at, &mut self.reset_bindings_armed_at, self.bindings_reset_done);
+                        self.reset_requested |= out.settings;
+                        self.reset_bindings_requested |= out.bindings;
+                        self.updates.restart_requested |= out.restart;
                         Some("reset")
                     }
                     _ => None,
@@ -1685,9 +1697,10 @@ impl DevView {
                                 self.restart_elevated_requested = true;
                             }
                             r.add_space(theme::GUTTER);
-                            if reset_card(r, &mut self.reset_armed_at) {
-                                self.reset_requested = true;
-                            }
+                            let out = reset_card(r, &mut self.reset_armed_at, &mut self.reset_bindings_armed_at, self.bindings_reset_done);
+                            self.reset_requested |= out.settings;
+                            self.reset_bindings_requested |= out.bindings;
+                            self.updates.restart_requested |= out.restart;
                         });
                     // Hand the used area back so the scroll area knows the height.
                     ui.allocate_rect(l.min_rect().union(r.min_rect()), egui::Sense::hover());
@@ -1770,35 +1783,81 @@ fn discord_card(ui: &mut egui::Ui, on: &mut bool, share: &mut rsoverlay_core::co
     });
 }
 
-fn reset_card(ui: &mut egui::Ui, armed_at: &mut Option<f64>) -> bool {
-    let now = ui.input(|i| i.time);
-    if armed_at.is_some_and(|t| now - t > 4.0) {
-        *armed_at = None;
-    }
+/// What the Reset card asked for this frame.
+#[derive(Default)]
+struct ResetOut {
+    settings: bool,
+    bindings: bool,
+    restart: bool,
+}
+
+/// One two-step red button: the first tap arms it (for four seconds), the
+/// second confirms. Returns true on the confirming tap.
+fn two_step_button(ui: &mut egui::Ui, armed_at: &mut Option<f64>, now: f64, width: f32, idle: &str, armed: &str, hover: &str) -> bool {
+    let (label, color) = if armed_at.is_some() { (armed, theme::DANGER) } else { (idle, theme::FG_PRIMARY) };
+    let btn = egui::Button::new(egui::RichText::new(label).color(color)).min_size(egui::vec2(width, 36.0));
     let mut confirmed = false;
+    if ui.add(btn).on_hover_text(hover).clicked() {
+        if armed_at.is_some() {
+            *armed_at = None;
+            confirmed = true;
+        } else {
+            *armed_at = Some(now);
+        }
+    }
+    confirmed
+}
+
+fn reset_card(ui: &mut egui::Ui, armed_at: &mut Option<f64>, bindings_armed_at: &mut Option<f64>, bindings_done: bool) -> ResetOut {
+    let now = ui.input(|i| i.time);
+    for a in [&mut *armed_at, &mut *bindings_armed_at] {
+        if a.is_some_and(|t| now - t > 4.0) {
+            *a = None;
+        }
+    }
+    let mut out = ResetOut::default();
     theme::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         card_header(ui, icons::SETTINGS, "Reset", theme::DANGER);
         ui.add_space(6.0);
-        let (label, color) = if armed_at.is_some() {
-            ("Tap again to reset everything", theme::DANGER)
+        let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+        ui.horizontal(|ui| {
+            out.settings = two_step_button(
+                ui,
+                armed_at,
+                now,
+                width,
+                "Reset all settings",
+                "Tap again to reset everything",
+                "Accent, cards, placement, night light, VR, macros — back to defaults",
+            );
+            out.bindings = two_step_button(
+                ui,
+                bindings_armed_at,
+                now,
+                width,
+                "Reset all bindings",
+                "Tap again to reset bindings",
+                "Controller bindings back to RSOverlay's defaults (SteamVR's remembered choice and any bindings imported from XSOverlay are forgotten), plus the gamepad chords and the mic binding's mode and Discord key",
+            );
+        });
+        if bindings_done {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(theme::body_muted("Bindings reset. Restart RSOverlay to finish."));
+                if ui.button("Restart now").clicked() {
+                    out.restart = true;
+                }
+            });
         } else {
-            ("Reset all settings", theme::FG_PRIMARY)
-        };
-        let btn = egui::Button::new(egui::RichText::new(label).color(color)).min_size(egui::vec2(ui.available_width(), 36.0));
-        if ui.add(btn).on_hover_text("Accent, cards, placement, night light, VR, macros — back to defaults").clicked() {
-            if armed_at.is_some() {
-                *armed_at = None;
-                confirmed = true;
-            } else {
-                *armed_at = Some(now);
-            }
+            ui.add_space(4.0);
+            ui.label(theme::body_muted("Resetting bindings also forgets the ones imported from XSOverlay."));
         }
-        if armed_at.is_some() {
+        if armed_at.is_some() || bindings_armed_at.is_some() {
             ui.ctx().request_repaint();
         }
     });
-    confirmed
+    out
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -3641,6 +3641,16 @@ mod imp {
                 crate::preview::seed_dev_view(&mut dev_view, &rsoverlay_core::Config::default(), &crate::preview::TestHooks::default());
                 dev_view.reset_requested = false;
             }
+            if std::mem::take(&mut dev_view.reset_bindings_requested) {
+                // Config fields, imported files and SteamVR's remembered
+                // choice; then the shipped manifest + defaults are written
+                // again. SteamVR reads them when RSOverlay next starts.
+                let cleared = crate::preview::reset_bindings(&mut dev_view, &config_base, &config_path, || rsoverlay_core::bindings::forget_steamvr_selection(APP_KEY, |s| vr.remove_settings_section(s)));
+                if let Err(e) = write_manifest(&steamvr_dir) {
+                    warn!("reset bindings: rewriting the manifest: {e}");
+                }
+                info!("bindings reset; SteamVR's remembered choice {}", if cleared { "cleared" } else { "could not be cleared" });
+            }
             if std::mem::take(&mut dev_view.bindings_requested) {
                 match &input {
                     Some(i) if i.open_binding_ui(APP_KEY, false) => info!("opened SteamVR's bindings screen"),

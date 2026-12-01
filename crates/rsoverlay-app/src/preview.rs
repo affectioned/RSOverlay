@@ -576,6 +576,22 @@ pub fn handle_xso_import(dev: &mut rsoverlay_ui::views::DevView, base: &rsoverla
     }
 }
 
+/// "Reset all bindings" confirmed: the config's binding fields go back to
+/// their defaults (and are saved by the next persister tick), the imported
+/// XSOverlay bindings are deleted, and `forget_steamvr` clears SteamVR's
+/// remembered choice for our app (a no-op outside VR). The caller rewrites
+/// the manifest + default binding files afterwards. Returns whether
+/// SteamVR accepted the clear.
+pub fn reset_bindings(dev: &mut rsoverlay_ui::views::DevView, base: &rsoverlay_core::Config, config_path: &std::path::Path, forget_steamvr: impl FnOnce() -> bool) -> bool {
+    let mut cfg = config_from_dev_view(dev, base);
+    rsoverlay_core::bindings::reset_config_bindings(&mut cfg);
+    seed_dev_view(dev, &cfg, &TestHooks::default());
+    rsoverlay_core::xso_import::forget_imported_bindings(&config_path.with_file_name("steamvr"));
+    let cleared = forget_steamvr();
+    dev.bindings_reset_done = true;
+    cleared
+}
+
 fn parse_lang(tag: &str) -> rsoverlay_ui::i18n::Lang {
     rsoverlay_ui::i18n::Lang::from_bcp47(tag).unwrap_or_default()
 }
@@ -1298,6 +1314,9 @@ pub fn run(
                             let base = rsoverlay_core::Config::default();
                             seed_dev_view(&mut dev_view, &base, &TestHooks::default());
                             dev_view.reset_requested = false;
+                        }
+                        if std::mem::take(&mut dev_view.reset_bindings_requested) {
+                            reset_bindings(&mut dev_view, &config_base, &config_path, || false);
                         }
                         // SteamVR's bindings screen needs RSOverlay running in VR.
                         if std::mem::take(&mut dev_view.bindings_requested) {

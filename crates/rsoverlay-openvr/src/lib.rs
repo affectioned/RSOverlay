@@ -1041,6 +1041,25 @@ impl OpenVr {
         }
     }
 
+    /// Drop `section` from SteamVR's `steamvr.vrsettings` (SteamVR saves
+    /// the file). RSOverlay only ever passes its own app key, whose section
+    /// holds the user's chosen / edited controller bindings.
+    pub fn remove_settings_section(&self, section: &str) -> bool {
+        let Ok(name) = CString::new(section) else { return false };
+        let mut err = sys::EVRSettingsError_None;
+        let mut init: sys::EVRInitError = 0;
+        // SAFETY: the runtime's FnTable, valid while `self` lives; slot 9
+        // (pinned against openvr_capi.h, IVRSettings_003).
+        unsafe {
+            let ptr = (self.fns.vr_get_generic_interface)(sys::IVRSettings_FnTable_Version.as_ptr() as *const _, &mut init);
+            if ptr.is_null() || init != sys::EVRInitError_None {
+                return false;
+            }
+            ((*(ptr as *const sys::IVRSettingsFnTable)).RemoveSection)(name.as_ptr(), &mut err);
+        }
+        err == sys::EVRSettingsError_None
+    }
+
     /// Register `manifest` (absolute path to actions.json) and resolve
     /// the RSOverlay action set.
     pub fn input(&self, manifest: &std::path::Path) -> Result<Input<'_>, OpenVrError> {

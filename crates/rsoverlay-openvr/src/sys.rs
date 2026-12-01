@@ -600,3 +600,26 @@ const _: () = {
     assert!(std::mem::offset_of!(Compositor_CumulativeStats, m_nNumFramesWithDepth) == 104);
     assert!(std::mem::size_of::<Compositor_CumulativeStats>() == 112);
 };
+
+// ---------------------------------------------------------------------------
+// IVRSettings_003: SteamVR's settings store (steamvr.vrsettings). Slots
+// verified against openvr_capi.h @ v2.5.1 (`VR_IVRSettings_FnTable`); only
+// RemoveSection is bound, the rest stays padding.
+// ---------------------------------------------------------------------------
+
+pub const IVRSettings_FnTable_Version: &[u8] = b"FnTable:IVRSettings_003 ";
+pub type EVRSettingsError = i32;
+pub const EVRSettingsError_None: EVRSettingsError = 0;
+
+#[repr(C)]
+pub struct IVRSettingsFnTable {
+    pub _pad_00: [*const c_void; 9], // 0..=8: error name, Set*, Get*
+    pub RemoveSection: unsafe extern "system" fn(pchSection: *const c_char, peError: *mut EVRSettingsError), // 9
+    pub RemoveKeyInSection: *const c_void, // 10
+}
+
+const _: () = {
+    const P: usize = std::mem::size_of::<*const c_void>();
+    assert!(std::mem::offset_of!(IVRSettingsFnTable, RemoveSection) == 9 * P);
+    assert!(std::mem::size_of::<IVRSettingsFnTable>() == 11 * P);
+};

@@ -52,6 +52,7 @@ fn static_entries() -> Vec<Entry> {
         card("Reduce motion", "Settings › Accessibility", "animation transitions", Settings, "Accessibility"),
         card("Run as administrator", "Settings › Administrator", "uac admin elevated permissions", Settings, "Administrator"),
         card("Reset all settings", "Settings › Reset", "defaults factory restore", Settings, "Reset"),
+        card("Reset all bindings", "Settings › Reset", "defaults factory restore forget xsoverlay imported gamepad chords mic discord key", Settings, "Reset"),
         card("Wrist toolbar buttons", "Settings › Wrist toolbar", "customize customise wrist buttons", Settings, "Wrist toolbar"),
         card("Media theme", "Settings › Wrist toolbar", "album art colour color accent", Settings, "Wrist toolbar"),
         card("Steady pointer", "Settings › Accessibility", "shaky hands tremor jitter smoothing steady laser cursor smoothing", Settings, "Accessibility"),
@@ -159,7 +160,8 @@ mod tests {
         assert_eq!(titles("uac")[0], "Run as administrator");
         assert_eq!(titles("bigger text")[0], "VR text size");
         assert_eq!(titles("left handed")[0], "Laser hand");
-        assert_eq!(titles("bindings")[0], "Controller bindings");
+        assert_eq!(titles("rebind")[0], "Controller bindings");
+        assert!(titles("bindings").iter().any(|t| t == "Reset all bindings"));
     }
 
     #[test]
