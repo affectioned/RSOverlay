@@ -16,6 +16,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod mirror_source;
+#[cfg(not(windows))]
+mod gpu_vulkan;
 mod device_icons;
 mod dictation;
 mod discord_mute;
@@ -230,8 +232,10 @@ fn parse_vec2(s: &str) -> Result<(f32, f32), String> {
 }
 
 impl Args {
-    fn mode(&self) -> RuntimeMode {
-        if self.vr {
+    /// What to run; `None` when there is nothing to show (a gamescope
+    /// session without VR).
+    fn mode(&self) -> Option<RuntimeMode> {
+        Some(if self.vr {
             RuntimeMode::Vr
         } else if self.vr_preview {
             RuntimeMode::VrPreview
@@ -239,15 +243,59 @@ impl Args {
             RuntimeMode::Preview
         } else if vr_ready() {
             RuntimeMode::Vr
+        } else if !cfg!(windows) && in_gamescope(|k| std::env::var(k).ok()) {
+            // SteamOS's gamescope session (a Steam Frame running SteamVR
+            // itself, a Steam Deck in game mode) turns every window into
+            // its own dashboard tab: the desktop window would show up as a
+            // second RSOverlay tab. VR is the UI there.
+            info!("gamescope session and SteamVR isn't ready: no desktop window (start SteamVR first, it starts RSOverlay with it)");
+            return None;
         } else {
             info!("SteamVR or a headset isn't available: opening the desktop window");
             RuntimeMode::Preview
-        }
+        })
     }
 
     /// Screenshot / scripted runs stay on the desktop window.
     fn test_run(&self) -> bool {
         self.screenshot.is_some() || self.exit_after.is_some()
+    }
+}
+
+/// Running inside SteamOS's gamescope session (`XDG_CURRENT_DESKTOP` or
+/// `GAMESCOPE_WAYLAND_DISPLAY` say so). `env` reads the environment.
+fn in_gamescope(env: impl Fn(&str) -> Option<String>) -> bool {
+    env("XDG_CURRENT_DESKTOP").is_some_and(|d| d.eq_ignore_ascii_case("gamescope")) || env("GAMESCOPE_WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty())
+}
+
+/// Two copies would fight over SteamVR's overlay keys: only the first one
+/// runs VR. Linux: an exclusive `flock` on `$XDG_RUNTIME_DIR/rsoverlay.lock`
+/// (else a file in the config folder), held for the process lifetime and
+/// dropped by the kernel when we exit, however we exit. `None`: another
+/// copy holds it.
+#[cfg(not(windows))]
+fn single_instance() -> Option<std::fs::File> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .or_else(|| rsoverlay_core::Config::default_path().parent().map(std::path::Path::to_path_buf))
+        .unwrap_or_else(|| ".".into());
+    let _ = std::fs::create_dir_all(&dir);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("rsoverlay.lock"))
+        .map_err(|e| tracing::warn!("single-instance lock: {e}"))
+        .ok()?;
+    match file.try_lock() {
+        Ok(()) => Some(file),
+        Err(std::fs::TryLockError::WouldBlock) => None,
+        // A filesystem without locks: better to run than to refuse.
+        Err(e) => {
+            tracing::warn!("single-instance lock unavailable: {e}");
+            Some(file)
+        }
     }
 }
 
@@ -378,6 +426,8 @@ fn run_main() -> Result<()> {
     }
 
     if args.list_monitors {
+        #[cfg(not(windows))]
+        println!("{}", rsoverlay_capture::NOT_AVAILABLE);
         for m in rsoverlay_capture::enumerate_monitors()? {
             println!("[{}] {} {}x{} {:?}", m.index, m.device_name, m.width, m.height, m.name);
         }
@@ -403,8 +453,30 @@ fn run_main() -> Result<()> {
         tracing::warn!("elevation declined — admin windows will be view-only");
     }
 
-    let mode = args.mode();
+    let Some(mode) = args.mode() else { return Ok(()) };
     info!("starting RSOverlay in {:?} mode", mode);
+
+    // Linux: only one copy drives VR (Windows has the overlay keys do it).
+    // After an update the old copy may still be letting go of the lock.
+    #[cfg(not(windows))]
+    let _one = if mode == RuntimeMode::Vr {
+        let mut tries = if args.after_update.is_some() { 40 } else { 1 };
+        loop {
+            match single_instance() {
+                Some(f) => break Some(f),
+                None if tries > 1 => {
+                    tries -= 1;
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                None => {
+                    info!("RSOverlay is already running");
+                    return Ok(());
+                }
+            }
+        }
+    } else {
+        None
+    };
 
     // One multi-thread tokio runtime owns the notification server and any
     // other async background work for the process. We hold a Handle so the
@@ -495,4 +567,24 @@ fn run_main() -> Result<()> {
     // Give the runtime a bounded shutdown window so background tasks drain.
     rt.shutdown_timeout(std::time::Duration::from_millis(250));
     result
+}
+
+#[cfg(test)]
+mod gamescope_tests {
+    use super::in_gamescope;
+
+    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
+    }
+
+    #[test]
+    fn spots_the_gamescope_session() {
+        // What a Steam Frame's SteamVR gave the sibling apps (2026-12-01).
+        assert!(in_gamescope(env(&[("XDG_CURRENT_DESKTOP", "gamescope"), ("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")])));
+        assert!(in_gamescope(env(&[("XDG_CURRENT_DESKTOP", "GameScope")])));
+        assert!(in_gamescope(env(&[("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")])));
+        assert!(!in_gamescope(env(&[("GAMESCOPE_WAYLAND_DISPLAY", "")])));
+        assert!(!in_gamescope(env(&[("XDG_CURRENT_DESKTOP", "KDE")])));
+        assert!(!in_gamescope(env(&[])));
+    }
 }

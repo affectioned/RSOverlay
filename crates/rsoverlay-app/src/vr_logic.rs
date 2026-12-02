@@ -4,12 +4,20 @@
 //! below drive them with scripted controller sessions against
 //! [`SimOverlay`], a stand-in for SteamVR's overlay hit-testing.
 
-// The VR loop that calls these is Windows-only.
-#![cfg_attr(not(windows), allow(dead_code))]
-
 use glam::{Affine3A, Quat, Vec3A};
 
 pub(crate) const STICK_DEAD: f32 = 0.2;
+
+/// The `.vrmanifest` key naming our binary for this platform. SteamVR on
+/// ARM Linux (the Steam Frame) reads `binary_path_linux_arm`; with the
+/// wrong key it answers the auto-launch with error 104.
+pub(crate) fn binary_path_key(windows: bool, aarch64: bool) -> &'static str {
+    match (windows, aarch64) {
+        (true, _) => "binary_path_windows",
+        (false, true) => "binary_path_linux_arm",
+        (false, false) => "binary_path_linux",
+    }
+}
 
 /// Grab smoothing time constant range (Settings › Pointer › Grab
 /// smoothing 0..1); the default 0.3 ≈ 0.05 s kills hand tremor on big
@@ -1820,6 +1828,19 @@ mod sim {
         assert_eq!(v(0.020), None);
         // u untouched; a square panel unchanged.
         assert_eq!(fix_square_uv([0.3, 0.9], (500.0, 500.0)), Some([0.3, 0.9]));
+    }
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    #[test]
+    fn manifest_binary_key_matches_the_platform() {
+        assert_eq!(binary_path_key(true, false), "binary_path_windows");
+        assert_eq!(binary_path_key(true, true), "binary_path_windows");
+        assert_eq!(binary_path_key(false, false), "binary_path_linux");
+        assert_eq!(binary_path_key(false, true), "binary_path_linux_arm");
     }
 }
 

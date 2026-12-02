@@ -27,6 +27,7 @@ bytemuck.workspace = true
 glam.workspace = true
 raw-window-handle.workspace = true
 rsoverlay-core.workspace = true
+rsoverlay-openvr.workspace = true
 rsoverlay-audio.workspace = true
 rsoverlay-render.workspace = true
 rsoverlay-notify.workspace = true
@@ -43,7 +44,6 @@ winit = { version = "0.29", features = ["rwh_06"] }
 png = "0.17"
 
 [target.'cfg(windows)'.dependencies]
-rsoverlay-openvr.workspace = true
 wgpu-hal = { version = "0.19", features = ["dx12"] }
 d3d12 = "0.19"
 winapi = { version = "0.3", features = ["d3d12", "dxgi", "dxgitype", "dxgiformat", "unknwnbase"] }
@@ -59,3 +59,9 @@ windows = { workspace = true, features = [
 
 [dev-dependencies]
 toml.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+# SteamVR on Linux: the Vulkan instance / device are made by hand so
+# SteamVR's required extensions can be enabled (src/gpu_vulkan.rs).
+wgpu-hal = { version = "0.19", features = ["vulkan"] }
+ash = "0.37"

@@ -9,12 +9,14 @@
 //! - **Lasers** from both hands, routed to whichever panel each ray hits
 //!   first; trigger clicks with a haptic tick, stick scrolls.
 //!
-//! Each panel is an egui context rendering into a wgpu DX12 texture that
-//! OpenVR samples directly (no readback).
+//! Each panel is an egui context rendering into a wgpu texture that
+//! OpenVR samples directly (no readback): DX12 on Windows, Vulkan on
+//! Linux (`gpu_vulkan.rs`).
 
-#[cfg(windows)]
 mod imp {
-    use anyhow::{anyhow, Context, Result};
+    #[cfg(windows)]
+    use anyhow::anyhow;
+    use anyhow::{Context, Result};
     use rsoverlay_notify::NotifyChannel;
     use glam::{Affine3A, Vec3A};
     use crate::vr_logic::*;
@@ -25,6 +27,7 @@ mod imp {
     use rsoverlay_ui::widgets::WidgetKind;
     use rsoverlay_ui::window_panel::{self, Attach};
     use rsoverlay_ui::{battery::BatteryReading, views::DevView, EguiPanel};
+    #[cfg(windows)]
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -214,8 +217,7 @@ mod imp {
         handle: rsoverlay_openvr::VROverlayHandle_t,
         _tex: wgpu::Texture,
         view: wgpu::TextureView,
-        raw_resource: *mut c_void,
-        raw_queue: *mut c_void,
+        raw: RawTarget,
         egui: EguiPanel,
         laser: LaserInput,
         /// Panel size in egui points.
@@ -273,7 +275,7 @@ mod imp {
             if let Err(e) = overlay.set_curvature(handle, curvature) {
                 warn!("SetOverlayCurvature: {e:#}");
             }
-            let (t, view, raw_resource, raw_queue) = build_shared_overlay_texture(gpu, tex.0, tex.1)?;
+            let (t, view, raw) = build_shared_overlay_texture(gpu, tex.0, tex.1)?;
             let mut egui = EguiPanel::new(&gpu.device, t.format(), tex.0, tex.1);
             egui.set_pixels_per_point(ppp);
             // Transparent clear: rounded corners show the world behind.
@@ -282,8 +284,7 @@ mod imp {
                 handle,
                 _tex: t,
                 view,
-                raw_resource,
-                raw_queue,
+                raw,
                 egui,
                 laser: LaserInput::default(),
                 points: egui::vec2(tex.0 as f32 / ppp, tex.1 as f32 / ppp),
@@ -330,12 +331,11 @@ mod imp {
             }
             let tex = ((self.base_tex.0 as f32 * k).round() as u32, (self.base_tex.1 as f32 * k).round() as u32);
             match build_shared_overlay_texture(gpu, tex.0, tex.1) {
-                Ok((t, view, raw_resource, raw_queue)) => {
+                Ok((t, view, raw)) => {
                     let old = std::mem::replace(&mut self._tex, t);
                     self.retired = Some((old, 0));
                     self.view = view;
-                    self.raw_resource = raw_resource;
-                    self.raw_queue = raw_queue;
+                    self.raw = raw;
                     self.tex = tex;
                     self.render_k = k;
                     self.egui.resize(tex.0, tex.1);
@@ -402,11 +402,8 @@ mod imp {
                 .iter()
                 .map(|r| [r.min.x, r.min.y, r.width(), r.height()])
                 .collect();
-            unsafe {
-                if let Err(e) = overlay.set_texture_d3d12(self.handle, self.raw_resource, self.raw_queue) {
-                    warn!("SetOverlayTexture (D3D12): {e:#}");
-                }
-            }
+            after_draw(gpu, &self._tex, &self.raw);
+            self.resubmit(overlay);
             // The compositor has had several frames on the new texture.
             if let Some((_, n)) = &mut self.retired {
                 *n += 1;
@@ -422,6 +419,7 @@ mod imp {
             let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.points)), ..Default::default() };
             self.egui.render_settled(&gpu.device, &gpu.queue, &self.view, raw, build);
             gpu.device.poll(wgpu::Maintain::Wait);
+            after_draw(gpu, &self._tex, &self.raw);
             self.resubmit(overlay);
         }
 
@@ -429,12 +427,8 @@ mod imp {
         /// the beams are drawn once; a copy taken before the GPU finished
         /// drawing would stay blank for the whole session).
         fn resubmit(&self, overlay: &rsoverlay_openvr::Overlay<'_>) {
-            // SAFETY: same resource / queue as `render` (owned by self).
-            unsafe {
-                if let Err(e) = overlay.set_texture_d3d12(self.handle, self.raw_resource, self.raw_queue) {
-                    warn!("SetOverlayTexture (D3D12): {e:#}");
-                }
-            }
+            // SAFETY: same resource / queue (image) as `render` (owned by self).
+            unsafe { submit_target(overlay, self.handle, &self.raw) }
         }
 
         /// Ease the view-angle fade toward shown/hidden.
@@ -1048,21 +1042,19 @@ mod imp {
     /// same mechanism XSOverlay uses): SteamVR lists it under startup
     /// overlay apps and launches this exe with `--vr` alongside itself.
     fn app_manifest(exe: &std::path::Path, actions: &std::path::Path) -> String {
-        let doc = serde_json::json!({
-            "source": "builtin",
-            "applications": [{
-                "app_key": APP_KEY,
-                "launch_type": "binary",
-                "binary_path_windows": exe.to_string_lossy(),
-                "arguments": "--vr",
-                "is_dashboard_overlay": true,
-                "action_manifest_path": actions.to_string_lossy(),
-                "strings": { "en_us": {
-                    "name": "RSOverlay",
-                    "description": "Open-source desktop, window and widget overlay for SteamVR"
-                } }
-            }]
+        let mut app = serde_json::json!({
+            "app_key": APP_KEY,
+            "launch_type": "binary",
+            "arguments": "--vr",
+            "is_dashboard_overlay": true,
+            "action_manifest_path": actions.to_string_lossy(),
+            "strings": { "en_us": {
+                "name": "RSOverlay",
+                "description": "Open-source desktop, window and widget overlay for SteamVR"
+            } }
         });
+        app[binary_path_key(cfg!(windows), cfg!(target_arch = "aarch64"))] = exe.to_string_lossy().into();
+        let doc = serde_json::json!({ "source": "builtin", "applications": [app] });
         serde_json::to_string_pretty(&doc).unwrap_or_default()
     }
 
@@ -1107,8 +1099,12 @@ mod imp {
             .map_err(|e| warn!("IVRSystem unavailable — no controllers / battery: {e}"))
             .ok();
 
-        let gpu = pollster::block_on(GpuCtx::new(rsoverlay_core::RuntimeMode::Vr))
-            .context("building wgpu GpuCtx")?;
+        // Windows: DX12 (the shared-handle path). Linux: a Vulkan device
+        // with the extensions SteamVR asks for (needs OpenVR up already).
+        #[cfg(windows)]
+        let gpu = pollster::block_on(GpuCtx::new(rsoverlay_core::RuntimeMode::Vr)).context("building wgpu GpuCtx")?;
+        #[cfg(not(windows))]
+        let gpu = crate::gpu_vulkan::open(&vr).context("building the Vulkan device for SteamVR")?;
 
         let mut wrist = VrPanel::new(&overlay, &gpu, "rsoverlay.wrist", "RSOverlay Wrist", WRIST_TEX, WRIST_PPP, WRIST_WIDTH_M, 0.0)?;
         let mut dash = VrPanel::new(
@@ -3912,15 +3908,69 @@ mod imp {
         }
     }
 
+    /// What OpenVR needs to read a panel's texture: on Windows the raw
+    /// `ID3D12Resource*` + `ID3D12CommandQueue*`, on Linux the Vulkan
+    /// image and the handles of the device it lives on.
+    #[cfg(windows)]
+    #[derive(Copy, Clone)]
+    struct RawTarget {
+        resource: *mut c_void,
+        queue: *mut c_void,
+    }
+
+    #[cfg(not(windows))]
+    struct RawTarget {
+        image: rsoverlay_openvr::VulkanImage,
+        /// 4 bytes [`after_draw`] copies one pixel into.
+        sync: wgpu::Buffer,
+    }
+
+    /// Hand the panel's texture to SteamVR.
+    ///
+    /// # Safety
+    /// `raw` must belong to a live texture of the device SteamVR was given,
+    /// with all drawing to it submitted (Linux: and the image left in
+    /// `TRANSFER_SRC_OPTIMAL`, see [`after_draw`]).
+    unsafe fn submit_target(overlay: &rsoverlay_openvr::Overlay<'_>, handle: rsoverlay_openvr::VROverlayHandle_t, raw: &RawTarget) {
+        #[cfg(windows)]
+        if let Err(e) = overlay.set_texture_d3d12(handle, raw.resource, raw.queue) {
+            warn!("SetOverlayTexture (D3D12): {e:#}");
+        }
+        #[cfg(not(windows))]
+        if let Err(e) = overlay.set_texture_vulkan(handle, &raw.image) {
+            warn!("SetOverlayTexture (Vulkan): {e:#}");
+        }
+    }
+
+    /// Windows: nothing to do, D3D12 resources are synchronised through
+    /// the queue. Linux: SteamVR reads the image as TRANSFER_SRC_OPTIMAL.
+    /// Copying one pixel makes wgpu leave it in that layout, and waiting
+    /// for the queue means the drawing is done before SetOverlayTexture.
+    #[cfg(windows)]
+    fn after_draw(_gpu: &GpuCtx, _tex: &wgpu::Texture, _raw: &RawTarget) {}
+
+    #[cfg(not(windows))]
+    fn after_draw(gpu: &GpuCtx, tex: &wgpu::Texture, raw: &RawTarget) {
+        let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("steamvr sync") });
+        enc.copy_texture_to_buffer(
+            tex.as_image_copy(),
+            wgpu::ImageCopyBuffer { buffer: &raw.sync, layout: wgpu::ImageDataLayout { offset: 0, bytes_per_row: None, rows_per_image: None } },
+            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        );
+        gpu.queue.submit(Some(enc.finish()));
+        gpu.device.poll(wgpu::Maintain::Wait);
+    }
+
     /// Create a BGRA8 texture that wgpu renders into and OpenVR
     /// consumes. The resource is built via `wgpu-hal::dx12` so we can
     /// retain the raw `ID3D12Resource*` + `ID3D12CommandQueue*`
     /// pointers for OpenVR submission.
+    #[cfg(windows)]
     fn build_shared_overlay_texture(
         gpu: &GpuCtx,
         width: u32,
         height: u32,
-    ) -> Result<(wgpu::Texture, wgpu::TextureView, *mut c_void, *mut c_void)> {
+    ) -> Result<(wgpu::Texture, wgpu::TextureView, RawTarget)> {
         use wgpu::{
             Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
         };
@@ -4031,7 +4081,27 @@ mod imp {
         };
         let view = wgpu_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        Ok((wgpu_tex, view, res_void, queue_void))
+        Ok((wgpu_tex, view, RawTarget { resource: res_void, queue: queue_void }))
+    }
+
+    /// Linux: a plain Vulkan texture. SteamVR copies it with the transfer
+    /// queue (`TRANSFER_SRC` = COPY_SRC, `SAMPLED` = TEXTURE_BINDING).
+    #[cfg(not(windows))]
+    fn build_shared_overlay_texture(gpu: &GpuCtx, width: u32, height: u32) -> Result<(wgpu::Texture, wgpu::TextureView, RawTarget)> {
+        let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("vr-overlay-target"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let image = crate::gpu_vulkan::image_for_steamvr(&gpu.device, &tex, [width, height])?;
+        let sync = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("steamvr sync"), size: 4, usage: wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        Ok((tex, view, RawTarget { image, sync }))
     }
 
     #[cfg(test)]
@@ -4214,15 +4284,4 @@ mod imp {
     }
 }
 
-#[cfg(windows)]
 pub use imp::run;
-
-#[cfg(not(windows))]
-pub fn run(
-    _notify: Option<rsoverlay_notify::NotifyChannel>,
-    _rt: tokio::runtime::Handle,
-    _config: rsoverlay_core::Config,
-    _osc: Option<rsoverlay_osc::OscClient>,
-) -> anyhow::Result<()> {
-    anyhow::bail!("VR mode is Windows-only in this milestone; Linux OpenVR support is scaffolded but not wired");
-}
