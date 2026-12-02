@@ -1105,6 +1105,9 @@ mod imp {
     ) -> Result<()> {
         let vr = OpenVr::init().context("OpenVR init")?;
         let overlay = vr.overlay().context("acquiring IVROverlay")?;
+        // RSPlayspace tells us when it pauses its offset for SteamVR's
+        // dashboard; windows stay put through it (rsoverlay_openvr::room_pause).
+        let mut room_pause = vr.room_pause_reader();
         let system = vr
             .system()
             .map_err(|e| warn!("IVRSystem unavailable — no controllers / battery: {e}"))
@@ -1490,6 +1493,10 @@ mod imp {
             predict_ema = if predict_ema == 0.0 { raw_predict } else { predict_ema * 0.95 + raw_predict * 0.05 };
             let predict = predict_ema;
             mouse_owner.observe(rsoverlay_capture::window::cursor_pos(), time);
+            // Before any pose is read: the room pause changes what they mean.
+            if let Some(r) = room_pause.as_mut() {
+                r.poll(&overlay);
+            }
             let (hmd, mut controllers) = system.as_ref().map(|s| s.tracking(predict)).unwrap_or_default();
             // Buttons/axes from SteamVR Input (user's bindings), poses
             // from the tracking API. [left, right].

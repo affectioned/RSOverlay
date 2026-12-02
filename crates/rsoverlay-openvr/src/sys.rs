@@ -675,13 +675,19 @@ pub const EVRSettingsError_None: EVRSettingsError = 0;
 
 #[repr(C)]
 pub struct IVRSettingsFnTable {
-    pub _pad_00: [*const c_void; 9], // 0..=8: error name, Set*, Get*
+    pub _pad_00: [*const c_void; 5], // 0..=4: error name, Set*
+    pub GetBool: unsafe extern "system" fn(pchSection: *const c_char, pchSettingsKey: *const c_char, peError: *mut EVRSettingsError) -> bool, // 5
+    pub _pad_06: *const c_void, // 6: GetInt32
+    pub GetFloat: unsafe extern "system" fn(pchSection: *const c_char, pchSettingsKey: *const c_char, peError: *mut EVRSettingsError) -> f32, // 7
+    pub _pad_08: *const c_void, // 8: GetString
     pub RemoveSection: unsafe extern "system" fn(pchSection: *const c_char, peError: *mut EVRSettingsError), // 9
     pub RemoveKeyInSection: *const c_void, // 10
 }
 
 const _: () = {
     const P: usize = std::mem::size_of::<*const c_void>();
+    assert!(std::mem::offset_of!(IVRSettingsFnTable, GetBool) == 5 * P);
+    assert!(std::mem::offset_of!(IVRSettingsFnTable, GetFloat) == 7 * P);
     assert!(std::mem::offset_of!(IVRSettingsFnTable, RemoveSection) == 9 * P);
     assert!(std::mem::size_of::<IVRSettingsFnTable>() == 11 * P);
 };

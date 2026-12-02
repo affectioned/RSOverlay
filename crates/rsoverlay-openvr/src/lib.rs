@@ -6,6 +6,7 @@
 //! - desktop preview mode does not need the DLL,
 //! - VR mode fails gracefully with a clear error if the runtime is missing.
 
+pub mod room_pause;
 pub mod sys;
 
 use libloading::{Library, Symbol};
@@ -442,6 +443,7 @@ impl<'a> Overlay<'a> {
     }
 
     pub fn destroy(&self, handle: VROverlayHandle_t) -> Result<(), OpenVrError> {
+        room_pause::forget(handle);
         let r = unsafe { (self.table().DestroyOverlay)(handle) };
         check(r, "DestroyOverlay")
     }
@@ -542,7 +544,7 @@ impl<'a> Overlay<'a> {
         let r = unsafe {
             (self.table().GetTransformForOverlayCoordinates)(handle, sys::ETrackingUniverseOrigin_Standing, sys::HmdVector2_t { v: [x, h - y] }, &mut m)
         };
-        (r == 0).then_some(m)
+        (r == 0).then(|| room_pause::pose_in(m))
     }
 
     /// Click tick on whichever controller SteamVR's laser is on.
@@ -554,6 +556,7 @@ impl<'a> Overlay<'a> {
     /// Place an overlay relative to another overlay (its centre, +Z its
     /// face); moves with it, wherever that one is attached.
     pub fn set_transform_overlay_relative(&self, handle: VROverlayHandle_t, parent: VROverlayHandle_t, m: &HmdMatrix34_t) -> Result<(), OpenVrError> {
+        room_pause::forget(handle);
         // SAFETY: IVROverlay_024 slot 37 (pinned in sys.rs).
         check(unsafe { (self.table().SetOverlayTransformOverlayRelative)(handle, parent, m) }, "SetOverlayTransformOverlayRelative")
     }
@@ -585,6 +588,7 @@ impl<'a> Overlay<'a> {
         device: u32,
         m: &HmdMatrix34_t,
     ) -> Result<(), OpenVrError> {
+        room_pause::forget(handle);
         let r = unsafe { (self.table().SetOverlayTransformTrackedDeviceRelative)(handle, device, m) };
         check(r, "SetOverlayTransformTrackedDeviceRelative")
     }
@@ -611,6 +615,11 @@ impl<'a> Overlay<'a> {
     /// Returns the hit UV (as OpenVR reports it) and distance in metres.
     /// The compositor accounts for curvature and texture bounds.
     pub fn intersect(&self, handle: VROverlayHandle_t, origin: [f32; 3], dir: [f32; 3]) -> Option<([f32; 2], f32)> {
+        // The ray is in the virtual room; SteamVR's overlays are live.
+        let (origin, dir) = match room_pause::current() {
+            Some(d) => (d.point_to_live(origin), d.dir_to_live(dir)),
+            None => (origin, dir),
+        };
         let params = sys::VROverlayIntersectionParams_t {
             vSource: sys::HmdVector3_t { v: origin },
             vDirection: sys::HmdVector3_t { v: dir },
@@ -631,6 +640,13 @@ impl<'a> Overlay<'a> {
         handle: VROverlayHandle_t,
         m: &HmdMatrix34_t,
     ) -> Result<(), OpenVrError> {
+        // `m` is in the virtual room (see `room_pause`); remembered so it
+        // can be sent again when the correction changes.
+        let live = room_pause::place(handle, m);
+        self.send_absolute(handle, &live)
+    }
+
+    fn send_absolute(&self, handle: VROverlayHandle_t, m: &HmdMatrix34_t) -> Result<(), OpenVrError> {
         let r = unsafe {
             (self.table().SetOverlayTransformAbsolute)(
                 handle,
@@ -639,6 +655,14 @@ impl<'a> Overlay<'a> {
             )
         };
         check(r, "SetOverlayTransformAbsolute")
+    }
+
+    /// Send every absolute placement again (the room pause changed, so
+    /// SteamVR's idea of where they are no longer matches).
+    pub(crate) fn resend_absolute(&self) {
+        for (handle, live) in room_pause::placements() {
+            let _ = self.send_absolute(handle, &live);
+        }
     }
 
     /// Submit a DirectX 11 shared texture to the overlay.
@@ -923,14 +947,17 @@ impl<'a> System<'a> {
     }
 
     /// Matrix from a tracking space (0 seated, 1 standing, 2 raw) to
-    /// standing; identity for standing.
+    /// standing (the virtual room while RSPlayspace has its offset
+    /// paused, see `room_pause`); identity for standing otherwise.
     pub fn space_to_standing(&self, space: i32) -> HmdMatrix34_t {
         // SAFETY: IVRSystem slots 13 / 14 (pinned), no arguments.
-        match space {
+        let live = match space {
             0 => unsafe { (self.table().GetSeatedZeroPoseToStandingAbsoluteTrackingPose)() },
             2 => unsafe { (self.table().GetRawZeroPoseToStandingAbsoluteTrackingPose)() },
             _ => HmdMatrix34_t { m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]] },
-        }
+        };
+        // Poses in that space are SteamVR's live ones: into the virtual room.
+        room_pause::pose_in(live)
     }
 
     /// Seconds since SteamVR's last vsync (frame pacing).
@@ -988,10 +1015,12 @@ impl<'a> System<'a> {
             if !ok {
                 continue;
             }
-            let (origin, dir) = ray_from_pose(&pose.mDeviceToAbsoluteTracking);
+            // Into the virtual room while RSPlayspace has its offset paused.
+            let pose_v = room_pause::pose_in(pose.mDeviceToAbsoluteTracking);
+            let (origin, dir) = ray_from_pose(&pose_v);
             let bit = |b: u32| st.ulButtonPressed & (1u64 << b) != 0;
             out.push(Controller {
-                pose: pose.mDeviceToAbsoluteTracking,
+                pose: pose_v,
                 menu: bit(sys::k_EButton_ApplicationMenu),
                 grip: bit(sys::k_EButton_Grip),
                 index: idx,
@@ -1006,7 +1035,7 @@ impl<'a> System<'a> {
                 stick: st.rAxis[0],
             });
         }
-        let hmd = poses.first().filter(|p| p.bPoseIsValid).map(|p| p.mDeviceToAbsoluteTracking);
+        let hmd = poses.first().filter(|p| p.bPoseIsValid).map(|p| room_pause::pose_in(p.mDeviceToAbsoluteTracking));
         (hmd, out)
     }
 
@@ -1194,6 +1223,14 @@ impl OpenVr {
         err == sys::EVRSettingsError_None
     }
 
+    /// Watches RSPlayspace's paused-offset settings (see `room_pause`).
+    pub fn room_pause_reader(&self) -> Option<room_pause::Reader<'_>> {
+        let mut init: sys::EVRInitError = 0;
+        // SAFETY: the runtime's FnTable, valid while `self` lives.
+        let ptr = unsafe { (self.fns.vr_get_generic_interface)(sys::IVRSettings_FnTable_Version.as_ptr() as *const _, &mut init) };
+        (!ptr.is_null() && init == sys::EVRInitError_None).then(|| room_pause::Reader::new(ptr as *const sys::IVRSettingsFnTable))
+    }
+
     /// Register `manifest` (absolute path to actions.json) and resolve
     /// the RSOverlay action set.
     pub fn input(&self, manifest: &std::path::Path) -> Result<Input<'_>, OpenVrError> {
@@ -1296,7 +1333,7 @@ impl Input<'_> {
                     dev,
                 );
                 let p = pose.assume_init();
-                (r == sys::EVRInputError_None && p.bActive && p.pose.bPoseIsValid).then_some(p.pose.mDeviceToAbsoluteTracking)
+                (r == sys::EVRInputError_None && p.bActive && p.pose.bPoseIsValid).then(|| room_pause::pose_in(p.pose.mDeviceToAbsoluteTracking))
             };
             HandInput {
                 trigger: self.analog(self.trigger, dev).x,

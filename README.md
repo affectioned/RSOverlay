@@ -104,6 +104,11 @@ SteamVR. There are no release downloads yet: build it from source
   `~/.config/RSOverlay/steamvr/`). Under gamescope RSOverlay never opens a
   desktop window (it would become a second dashboard tab). Settings and
   logs live in `~/.config/RSOverlay/`.
+- **With RSPlayspace:** RSOverlay keeps its windows in place while
+  [RSPlayspace](https://github.com/rsvr-apps/RSPlayspace) pauses your offset
+  for the SteamVR dashboard (the Frame only previews the offset, so
+  without this every window would jump when the dashboard opens or
+  closes).
 
 ## All features
 
