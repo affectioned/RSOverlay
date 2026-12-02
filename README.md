@@ -22,6 +22,8 @@ Free alternative to **XSOverlay** · Windows · SteamVR · MIT OR Apache-2.0
 - Make a window see-through to keep an eye on the game
 - Pin windows to the world, your head or a hand; snap them into a wall
 - Save layouts that also put your desktop windows back where they were
+- Crop a window to just the part you need
+- DJ layout: rekordbox or Serato at deck height in front of you
 
 **On your wrist**
 
@@ -40,6 +42,7 @@ Free alternative to **XSOverlay** · Windows · SteamVR · MIT OR Apache-2.0
 **And**
 
 - Notifications from apps like VRCX work unchanged (same API as XSOverlay)
+- Runs on Linux and on the Steam Frame itself; settings sync between your Frame and PC
 - Shows its own CPU, RAM and GPU use
 - Updates itself
 
