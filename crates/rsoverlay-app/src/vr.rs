@@ -1378,6 +1378,7 @@ mod imp {
         // Streaming from a PC (Steam Link on a Steam Frame): checked once a
         // second; while it runs, this copy steps aside (the PC's RSOverlay
         // is the one in use).
+        let mut last_activity = i32::MIN;
         let mut stream_checked: Option<Instant> = None;
         let mut streaming = false;
         info!("VR shell up — wrist on the off hand; double-press left A/X (or the wrist Menu button) shows the dashboard");
@@ -3883,7 +3884,15 @@ mod imp {
             let work = frame_start.elapsed().as_secs_f64();
             work_ema = if work_ema == 0.0 { work } else { work_ema * 0.9 + work * 0.1 };
             let paced = system.as_ref().and_then(|s| Some((s.since_vsync()?, s.display_hz()?)));
+            // Nobody wearing the headset: a few ticks a second instead of
+            // every frame (it kept a core waking 90 times a second).
+            let level = system.as_ref().map_or(1, |s| s.hmd_activity());
+            if level != last_activity {
+                info!("headset activity level {level} ({})", if is_standby(level) { "slowing down" } else { "full rate" });
+                last_activity = level;
+            }
             let wait = match paced {
+                _ if is_standby(level) => STANDBY_TICK_S,
                 Some((since, hz)) => pace_sleep(f64::from(since), 1.0 / f64::from(hz), work_ema.max(work)),
                 None => 0.011,
             };

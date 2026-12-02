@@ -946,11 +946,19 @@ impl<'a> System<'a> {
         self.tracking(0.0).1
     }
 
+    /// The headset's EDeviceActivityLevel: 0 idle, 1 in use, 2 in use
+    /// (timing out), 3 standby, 4 idle (timed out); -1 unknown.
+    pub fn hmd_activity(&self) -> i32 {
+        // SAFETY: IVRSystem_022 slot 15 (pinned in sys.rs); device 0 is
+        // the headset.
+        unsafe { (self.table().GetTrackedDeviceActivityLevel)(0) }
+    }
+
     /// Matrix from a tracking space (0 seated, 1 standing, 2 raw) to
     /// standing (the virtual room while RSPlayspace has its offset
     /// paused, see `room_pause`); identity for standing otherwise.
     pub fn space_to_standing(&self, space: i32) -> HmdMatrix34_t {
-        // SAFETY: IVRSystem slots 13 / 14 (pinned), no arguments.
+        // SAFETY: IVRSystem slots 12 / 13 (pinned), no arguments.
         let live = match space {
             0 => unsafe { (self.table().GetSeatedZeroPoseToStandingAbsoluteTrackingPose)() },
             2 => unsafe { (self.table().GetRawZeroPoseToStandingAbsoluteTrackingPose)() },

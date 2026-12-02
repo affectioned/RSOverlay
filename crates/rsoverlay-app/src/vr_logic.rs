@@ -215,6 +215,16 @@ pub(crate) fn grab_target(hit: Vec3A, offset: Vec3A, width: f32, tilt: Option<Qu
 /// `vrlinkrunthread` the kernel names after its thread): while they run,
 /// the headset is streaming a PC's SteamVR, and the headset's own SteamVR
 /// (with this copy of RSOverlay) keeps running underneath.
+/// Nobody is wearing the headset: SteamVR's activity level is standby (3)
+/// or idle timed out (4). The loop then ticks a few times a second instead
+/// of every frame (battery, on a Steam Frame).
+pub(crate) fn is_standby(level: i32) -> bool {
+    matches!(level, 3 | 4)
+}
+
+/// Loop interval while the headset is in standby.
+pub(crate) const STANDBY_TICK_S: f64 = 0.25;
+
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn is_stream_process(comm: &str) -> bool {
     comm == "vrlink" || comm.starts_with("vrlinkrun")
@@ -1857,6 +1867,14 @@ mod sim {
 #[cfg(test)]
 mod manifest_tests {
     use super::*;
+
+    #[test]
+    fn standby_is_only_when_nobody_wears_it() {
+        assert!(is_standby(3) && is_standby(4));
+        for l in [-1, 0, 1, 2] {
+            assert!(!is_standby(l), "{l}");
+        }
+    }
 
     #[test]
     fn steam_links_processes_are_recognised() {
