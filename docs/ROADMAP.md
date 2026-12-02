@@ -178,11 +178,18 @@ SteamVR-on-Linux plumbing is proven on the easy one:
 3. **RSVR Setup.** Installs to ~/.local/share/rsvr-apps, .desktop
    entries instead of Start menu shortcuts and the Apps list, Steam's
    config under ~/.steam/steam/config.
-4. **RSOverlay** (largest). Screen capture via PipeWire +
-   xdg-desktop-portal on Wayland and XShm / XComposite on X11; input via
-   libei / uinput or XTest; audio and mic via PipeWire / PulseAudio;
-   system stats from /proc and the GPU vendors' tools. *OVR #1, the
-   single loudest OVRT ask.*
+4. **RSOverlay** (largest). *Phase 1 is in (builds for x86-64 and arm64,
+   runs in VR on the Steam Frame):* the whole UI, layouts, notifications,
+   VRChat OSC, Discord, the updater, SteamVR bindings; the dashboard and
+   wrist textures go to SteamVR as Vulkan images (`gpu_vulkan.rs`). The
+   Windows-only parts are stubbed and say so: capture, input injection,
+   audio / mic, voice typing, now-playing. *Phase 2, in this order:* screen
+   capture via PipeWire + xdg-desktop-portal on Wayland and XShm /
+   XComposite on X11 (a window / desktop on the headset itself is mostly
+   about streamed apps, so the PC build comes first); input via libei /
+   uinput or XTest; audio and mic via PipeWire / PulseAudio; voice typing
+   (whisper.cpp's Vulkan build on Linux); system stats from /proc and the
+   GPU vendors' tools. *OVR #1, the single loudest OVRT ask.*
 
 Testing: CI builds and runs the unit tests on Linux for every change;
 SteamVR itself needs a Linux PC (the owner's or a tester's) for each app

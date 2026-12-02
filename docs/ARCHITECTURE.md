@@ -160,7 +160,7 @@ cleanly:
 | Crate | Windows | Linux | Why |
 |-------|---------|-------|-----|
 | `rsoverlay-core` | ✅ | ✅ | pure types |
-| `rsoverlay-render` | ✅ | ✅ | wgpu is cross-platform (DX12 / Vulkan / GL) |
+| `rsoverlay-render` | ✅ | ✅ | wgpu is cross-platform (DX12 / Vulkan / GL). Windows hands D3D12 resources to OpenVR; Linux hands Vulkan images (`rsoverlay-app/src/gpu_vulkan.rs` makes the device with the extensions SteamVR asks for). |
 | `rsoverlay-ui` | ✅ | ✅ | egui + chrono; SMTC `media::poll` stubs to `None` on non-Windows |
 | `rsoverlay-notify` | ✅ | ✅ | tokio + tungstenite; portable |
 | `rsoverlay-osc` | ✅ | ✅ | UDP only |

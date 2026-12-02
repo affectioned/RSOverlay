@@ -14,18 +14,19 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # bindgen (whisper.cpp bindings for voice typing) needs libclang;
-  # the Windows runner ships LLVM here.
-  LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
-  # The Vulkan shader generator's CMake sub-build nests deeper than
-  # Windows' 260-character path limit under the default target folder,
-  # so build into a short one.
-  CARGO_TARGET_DIR: 'C:/t'
 
 jobs:
   check:
     name: Build, test, clippy (Windows)
     runs-on: windows-latest
+    env:
+      # bindgen (whisper.cpp bindings for voice typing) needs libclang;
+      # the Windows runner ships LLVM here.
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+      # The Vulkan shader generator's CMake sub-build nests deeper than
+      # Windows' 260-character path limit under the default target folder,
+      # so build into a short one.
+      CARGO_TARGET_DIR: 'C:/t'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -50,6 +51,59 @@ jobs:
       # The Steam build compiles the update notifier out.
       - name: Clippy (Steam build)
         run: cargo clippy -p rsoverlay-app --features steam --locked -- -D warnings
+
+  # Linux (phase 1): the same workspace; capture, input injection, audio
+  # and voice typing are stubbed there. x86-64 for PCs, arm64 for the Steam
+  # Frame. winit loads X11 / Wayland / xkbcommon at run time (dlopen), so
+  # the -dev packages are belt and braces for the build; the Mesa software
+  # Vulkan driver (lavapipe) lets the GPU tests run on the runner.
+  linux:
+    name: Build, test, clippy (Linux x86-64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers
+      - name: Build
+        run: cargo build --workspace --all-targets --locked
+      # Tests that need SteamVR or a live desktop are #[ignore]d.
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy (Steam build)
+        run: cargo clippy -p rsoverlay-app --features steam --locked -- -D warnings
+
+  linux-arm64:
+    name: Build, test, clippy (Linux arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers
+      - name: Build
+        run: cargo build --workspace --all-targets --locked
+      # Tests that need SteamVR or a live desktop are #[ignore]d.
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   deny:
     name: cargo-deny (licences, advisories, sources)

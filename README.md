@@ -75,6 +75,29 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
    choose? Turn off **Install updates automatically** and click **Install
    update** when it suits you.
 
+## Linux (phase 1, testers wanted)
+
+RSOverlay builds for Linux (x86-64 and arm64) and runs in VR on a Steam
+Frame (SteamOS, SteamVR running on the headset) or a Linux PC with
+SteamVR. There are no release downloads yet: build it from source
+(`cargo build --release -p rsoverlay-app`), or ask in an issue.
+
+- **Works:** the wrist toolbar, dashboard, settings and layouts, the VR
+  keyboard, clock / battery / session chips, notifications (the same local
+  HTTP / websocket server), VRChat OSC, Discord Rich Presence, SteamVR
+  controller bindings, and the updater (`-linux-x64` / `-linux-arm64`
+  release assets, checked against their SHA-256 file).
+- **Windows only for now** (the pages say "isn't available on Linux yet"):
+  desktop and window capture (so "Add window" has nothing to add), sending
+  mouse / keyboard input to the desktop, the volume mixer, audio device
+  switching and mic mute, voice typing, and what now-playing reads from
+  Windows.
+- **On the Frame:** start SteamVR first; it starts RSOverlay by itself once
+  RSOverlay has run once (the manifest is written to
+  `~/.config/RSOverlay/steamvr/`). Under gamescope RSOverlay never opens a
+  desktop window (it would become a second dashboard tab). Settings and
+  logs live in `~/.config/RSOverlay/`.
+
 ## All features
 
 **Windows and desktops**
