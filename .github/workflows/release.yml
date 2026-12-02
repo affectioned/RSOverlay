@@ -102,6 +102,87 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" "$EXE" "$EXE.sha256" \
             --title "RSOverlay $GITHUB_REF_NAME" "${notes_arg[@]}" $pre
 
+  linux:
+    # The Linux builds join the release the Windows job created (and so
+    # wait for it): x86_64 PCs and the Steam Frame (arm64). A tarball for
+    # people and the bare binary the in-app updater downloads, each with
+    # a .sha256.
+    name: Linux ${{ matrix.arch }} assets
+    needs: github
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      # The workflow-wide Windows settings don't apply here.
+      CARGO_TARGET_DIR: target
+      LIBCLANG_PATH: ""
+      # OpenVR's client library for x86_64, bundled in the tarball:
+      # SteamVR's runtime folder doesn't reliably carry it. Pinned to the
+      # SDK tag and checked. (SteamVR on ARM ships its own in
+      # bin/linuxarm64, which RSOverlay loads.)
+      OPENVR_TAG: v2.5.1
+      OPENVR_SO_SHA256: d3697118056241ee008b5b632fe3e27ac9d712f5a7c73feb3cb877b09b07baa3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.arch }}
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build
+        run: |
+          export RSO_VERSION="${GITHUB_REF_NAME#v}"
+          export RSO_COMMIT="${GITHUB_SHA::7}"
+          if [ -f "docs/releases/${GITHUB_REF_NAME}.md" ]; then
+            export RSO_NOTES="$(cat "docs/releases/${GITHUB_REF_NAME}.md")"
+          fi
+          cargo build --release --locked -p rsoverlay-app
+
+      - name: Package
+        run: |
+          name="RSOverlay-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
+          mkdir -p "stage/$name" dist
+          cp target/release/rsoverlay README.md LICENSE-MIT LICENSE-APACHE "stage/$name/"
+          chmod +x "stage/$name/rsoverlay"
+          if [ "${{ matrix.arch }}" = x64 ]; then
+            base="https://raw.githubusercontent.com/ValveSoftware/openvr/${OPENVR_TAG}"
+            curl -fsSL "$base/lib/linux64/libopenvr_api.so" -o "stage/$name/libopenvr_api.so"
+            curl -fsSL "$base/LICENSE" -o "stage/$name/LICENSE-OPENVR"
+            echo "$OPENVR_SO_SHA256  stage/$name/libopenvr_api.so" | sha256sum -c -
+          fi
+          tar -C stage -czf "dist/$name.tar.gz" "$name"
+          # The bare binary: what the in-app updater downloads.
+          cp "stage/$name/rsoverlay" "dist/$name"
+          cd dist
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          sha256sum "$name" > "$name.sha256"
+          file "$name"
+          ls -l
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="RSOverlay-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
+          gh release upload "$GITHUB_REF_NAME" \
+            "dist/$name.tar.gz" "dist/$name.tar.gz.sha256" \
+            "dist/$name" "dist/$name.sha256" --clobber
+
   steam:
     # Off until the Steam app exists. To turn on: set the repository
     # variable STEAM_ENABLED=true plus STEAM_APP_ID / STEAM_DEPOT_ID, and

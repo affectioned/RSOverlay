@@ -43,6 +43,15 @@ There are two channels:
    README, licences and the custom sounds guide, and publishes the release
    with your notes (GitHub's generated list if the file is missing) and a
    SHA-256 file.
+5. The `linux` job (needs the Windows one, since the release must exist)
+   then builds on `ubuntu-latest` (x64) and `ubuntu-24.04-arm` (arm64,
+   the Steam Frame), tests, and uploads with `gh release upload
+   --clobber`: `RSOverlay-<tag>-linux-<arch>.tar.gz` (binary, README,
+   licences; the x64 one also carries Valve's `libopenvr_api.so` +
+   `LICENSE-OPENVR`, pinned by `OPENVR_TAG` / `OPENVR_SO_SHA256`) and the
+   bare `RSOverlay-<tag>-linux-<arch>` the Linux updater downloads, each
+   with a `.sha256`. If it fails, the Windows release is already out: fix
+   and re-run just that job.
 
 The tag must match the Cargo version (a `-beta.N` / `-rc.N` suffix is
 allowed), otherwise the workflow stops before building.
