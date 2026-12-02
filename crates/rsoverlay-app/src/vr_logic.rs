@@ -211,6 +211,29 @@ pub(crate) fn grab_target(hit: Vec3A, offset: Vec3A, width: f32, tilt: Option<Qu
 /// open; otherwise shown while the Windows button has them up (or it's
 /// pinned), and it must be in view (or held). The dashboard plays no
 /// part: opening or closing it never shows or hides windows.
+/// Steam Link's processes on a Steam Frame (`vrlink`, and the
+/// `vrlinkrunthread` the kernel names after its thread): while they run,
+/// the headset is streaming a PC's SteamVR, and the headset's own SteamVR
+/// (with this copy of RSOverlay) keeps running underneath.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn is_stream_process(comm: &str) -> bool {
+    comm == "vrlink" || comm.starts_with("vrlinkrun")
+}
+
+/// Is this headset streaming a PC's SteamVR right now? Linux only (the
+/// Steam Frame); always false elsewhere.
+pub(crate) fn pc_stream_running() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(dir) = std::fs::read_dir("/proc") else { return false };
+        dir.flatten().any(|p| std::fs::read_to_string(p.path().join("comm")).is_ok_and(|c| is_stream_process(c.trim())))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 pub(crate) fn window_shown(steamvr_menu: bool, windows_up: bool, pinned: bool, grabbed: bool, in_view: bool) -> bool {
     !steamvr_menu && (pinned || windows_up) && (grabbed || in_view)
 }
@@ -1834,6 +1857,14 @@ mod sim {
 #[cfg(test)]
 mod manifest_tests {
     use super::*;
+
+    #[test]
+    fn steam_links_processes_are_recognised() {
+        assert!(is_stream_process("vrlink"));
+        assert!(is_stream_process("vrlinkrunthread"));
+        assert!(!is_stream_process("vrserver"));
+        assert!(!is_stream_process("rsoverlay"));
+    }
 
     #[test]
     fn manifest_binary_key_matches_the_platform() {

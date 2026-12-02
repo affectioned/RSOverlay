@@ -1361,6 +1361,11 @@ mod imp {
         // Average frame work, seconds (pacing).
         let mut work_ema = 0.0f64;
         let mut prof = LoopProfile::new();
+        // Streaming from a PC (Steam Link on a Steam Frame): checked once a
+        // second; while it runs, this copy steps aside (the PC's RSOverlay
+        // is the one in use).
+        let mut stream_checked: Option<Instant> = None;
+        let mut streaming = false;
         info!("VR shell up — wrist on the off hand; double-press left A/X (or the wrist Menu button) shows the dashboard");
 
         while running.load(Ordering::SeqCst) {
@@ -1371,6 +1376,38 @@ mod imp {
             if system.as_ref().is_some_and(|s| s.quit_requested()) {
                 info!("SteamVR is quitting; exiting");
                 break;
+            }
+            if stream_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                stream_checked = Some(Instant::now());
+                let now = pc_stream_running();
+                if now != streaming {
+                    streaming = now;
+                    if now {
+                        info!("streaming from a PC: hiding until it ends");
+                        for p in [&mut wrist, &mut dash, &mut kb, &mut ghost, &mut grip, &mut toasts]
+                            .into_iter()
+                            .chain(beams.iter_mut())
+                            .chain(cursors.iter_mut())
+                            .chain(wins.iter_mut().map(|w| &mut w.panel))
+                        {
+                            p.set_visible(&overlay, false);
+                        }
+                        if let Some(h) = capture_on.take() {
+                            let _ = overlay.set_input_capture(h, false);
+                        }
+                    } else {
+                        info!("streaming ended: back");
+                        // Floating windows are shown once when made; the
+                        // rest re-apply their visibility every frame.
+                        for w in wins.iter_mut() {
+                            w.panel.set_visible(&overlay, true);
+                        }
+                    }
+                }
+            }
+            if streaming {
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
             }
             frame = frame.wrapping_add(1);
             dev_view.frame = frame;
