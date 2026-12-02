@@ -570,6 +570,24 @@ pub fn fit(aspect: f32, max_w: f32, max_h: f32) -> (f32, f32) {
     }
 }
 
+/// Linux: the button that opens the desktop's own "what to share" dialog,
+/// and what it last said.
+fn share_row(ui: &mut egui::Ui, sources: &mut SourcePicker, accent: egui::Color32) {
+    ui.horizontal(|ui| {
+        let label = if sources.share_busy { "Waiting for your desktop…" } else { "Share a screen or window…" };
+        if pill(ui, label, false, accent)
+            .on_hover_text("Your desktop asks what to share (a screen or a window). RSOverlay remembers screens, so they come back next time without asking.")
+            .clicked()
+            && !sources.share_busy
+        {
+            sources.share_request = true;
+        }
+        if !sources.share_note.is_empty() && sources.share_note != "cancelled" {
+            ui.label(theme::body_muted(&sources.share_note));
+        }
+    });
+}
+
 /// Desktop-picker tile height: a preview area plus a caption row.
 const TILE_H: f32 = 190.0;
 
@@ -587,8 +605,13 @@ pub fn source_grid(ui: &mut egui::Ui, sources: &mut SourcePicker, open: &[Captur
         ui.label(theme::body_muted("Pick a window or monitor — it opens floating in front of you. Grip to carry it, dock it from its toolbar."));
     }
     ui.add_space(theme::GUTTER);
+    if sources.share_available {
+        share_row(ui, sources, accent);
+        ui.add_space(theme::GUTTER);
+    }
     if sources.choices.is_empty() {
-        ui.label(theme::body_muted("looking for windows…"));
+        let hint = if sources.share_available { "Nothing is shared yet: press the button above and pick a screen or window." } else { "looking for windows…" };
+        ui.label(theme::body_muted(hint));
         return;
     }
     let cols = 3usize;

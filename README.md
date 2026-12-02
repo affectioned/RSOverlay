@@ -80,7 +80,9 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
 RSOverlay builds for Linux (x86-64 and arm64) and runs in VR on a Steam
 Frame (SteamOS, SteamVR running on the headset) or a Linux PC with
 SteamVR. There are no release downloads yet: build it from source
-(`cargo build --release -p rsoverlay-app`), or ask in an issue.
+(`cargo build --release -p rsoverlay-app --features pipewire,whisper`; the
+features need `libpipewire-0.3-dev`, `libclang-dev`, `cmake` and a C++
+compiler), or ask in an issue.
 
 - **Works:** the wrist toolbar, dashboard, settings and layouts, the VR
   keyboard, clock / battery / session chips, notifications (the same local
@@ -93,12 +95,32 @@ SteamVR. There are no release downloads yet: build it from source
   on the D-Bus session bus; and the VR keyboard typing into the focused app
   through a uinput virtual keyboard (US layout; needs write access to
   `/dev/uinput`, Settings says when it is missing).
-- **Windows only for now** (the pages say "isn't available on Linux yet"):
-  desktop and window capture (so "Add window" has nothing to add), mouse
-  input to the desktop, and voice typing.
+- **Desktop and window capture on a Linux PC:** Desktop page › **Share a
+  screen or window…** opens your desktop's own picker (XDG desktop portal:
+  GNOME, KDE, wlroots with xdg-desktop-portal-wlr, X11 sessions too); what
+  you pick becomes a tile you open as a panel, and screens you shared come
+  back on the next start without asking again. Frames come over PipeWire
+  (needs `libpipewire-0.3` at run time). The laser moves and clicks the
+  real mouse through the portal's RemoteDesktop (a uinput absolute pointer
+  when the portal has none; that one only aims at shared screens), crop
+  included. Windows can't be moved or resized from VR on Linux, and a
+  shared window stops when it closes. Not on the Steam Frame itself (no
+  desktop portal under gamescope): the Desktop page says so.
+- **Desktop notifications:** Settings › Notifications › *Show my desktop's
+  notifications in VR* (off by default) relays what apps show through
+  `org.freedesktop.Notifications` as toasts, with the same per-app mute and
+  sounds. Your desktop keeps showing them too.
+- **Voice typing** (the keyboard's mic button) records with `parec` and
+  recognises with whisper.cpp on the CPU (builds with `--features whisper`;
+  no Vulkan build on Linux, so no GPU). The speech model downloads on first
+  use.
+- **GPU load / video memory** in the PC performance chips: AMD through
+  amdgpu's sysfs, NVIDIA through NVML (loaded at run time); Intel shows
+  nothing.
 - **Check the backends over SSH:** `rsoverlay --linux-selftest` prints what
-  the audio, MPRIS and uinput backends see; `rsoverlay --linux-selftest type
-  "hello"` also types the text through the virtual keyboard after a second.
+  the audio, MPRIS, uinput, portal, microphone and GPU backends see;
+  `rsoverlay --linux-selftest type "hello"` also types the text through the
+  virtual keyboard after a second.
 - **On the Frame:** start SteamVR first; it starts RSOverlay by itself once
   RSOverlay has run once (the manifest is written to
   `~/.config/RSOverlay/steamvr/`). Under gamescope RSOverlay never opens a

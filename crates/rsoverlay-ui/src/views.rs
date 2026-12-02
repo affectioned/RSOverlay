@@ -133,6 +133,16 @@ pub struct SourcePicker {
     pub wall_request: bool,
     /// "Big screen": the main monitor as one large curved screen.
     pub big_screen_request: bool,
+    /// Linux: the desktop portal can share screens and windows (set by
+    /// the app). Windows lists everything itself and leaves this false.
+    pub share_available: bool,
+    /// Linux: "Share a screen or window…" was pressed; the app opens the
+    /// portal's picker and clears it.
+    pub share_request: bool,
+    /// Linux: the portal's dialog is open on the desktop.
+    pub share_busy: bool,
+    /// Linux: what went wrong last time ("cancelled" is not shown).
+    pub share_note: String,
     /// Program of each listed window ("Discord.exe"), set by the app.
     pub apps: std::collections::HashMap<isize, String>,
     /// Programs hidden from the picker (persisted).
@@ -1577,6 +1587,9 @@ impl DevView {
             Page::Desktop if !crate::platform::CAPTURE => {
                 crate::platform::not_available_card(ui, "Desktop", "Desktop and window capture", accent);
             }
+            Page::Desktop if !cfg!(windows) && !self.sources.share_available => {
+                crate::platform::capture_unavailable_card(ui, accent);
+            }
             Page::Desktop if self.dock_layout => {
                 // VR: pick a window/monitor to pop out as its own overlay.
                 // Refresh the list every 2 s while this page is open.
@@ -2583,11 +2596,13 @@ pub struct NotificationPrefs {
     /// Per source app: "none" (silent), "builtin" or a sound file name.
     /// No entry = Default (follow the type-based slots above).
     pub app_sounds: std::collections::BTreeMap<String, String>,
+    /// Linux: relay the desktop's notifications as toasts.
+    pub desktop: bool,
 }
 
 impl Default for NotificationPrefs {
     fn default() -> Self {
-        Self { size_m: 0.30, offset_y: -0.12, distance_m: 0.65, volume: 0.6, sounds: std::array::from_fn(|_| "builtin".into()), files: Vec::new(), muted: Vec::new(), app_sounds: Default::default() }
+        Self { size_m: 0.30, offset_y: -0.12, distance_m: 0.65, volume: 0.6, sounds: std::array::from_fn(|_| "builtin".into()), files: Vec::new(), muted: Vec::new(), app_sounds: Default::default(), desktop: false }
     }
 }
 
@@ -2650,6 +2665,12 @@ fn notifications_card(
         slider(ui, "Size", &mut n.size_m, 0.15..=0.6, " m");
         slider(ui, "Height", &mut n.offset_y, -0.4..=0.2, " m");
         slider(ui, "Distance", &mut n.distance_m, 0.3..=1.5, " m");
+        if cfg!(target_os = "linux") {
+            ui.add_space(6.0);
+            ui.checkbox(&mut n.desktop, "Show my desktop's notifications in VR").on_hover_text(
+                "Mirrors what your desktop notifies (chat, mail, ...) as toasts. Reads notifications from the session bus; nothing is stored or sent anywhere. Muting an app below works for these too.",
+            );
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(theme::body_muted("Sound volume"));

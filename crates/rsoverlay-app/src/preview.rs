@@ -194,6 +194,7 @@ pub fn seed_dev_view(
     dev.notif.volume = nc.volume.clamp(0.0, 1.0);
     dev.notif.sounds = [nc.sound_notification.clone(), nc.sound_warning.clone(), nc.sound_error.clone(), nc.sound_low_battery.clone()];
     dev.notif.muted = nc.muted_apps.clone();
+    dev.notif.desktop = nc.desktop_toasts;
     dev.notif.app_sounds = nc.app_sounds.clone();
     dev.notif.files = rsoverlay_audio::alerts::list_sound_files(&rsoverlay_core::config::sounds_dir());
     dev.vr_state = cfg.vr_state.clone();
@@ -458,6 +459,7 @@ pub fn config_from_dev_view(
         sound_warning: w,
         sound_error: e,
         sound_low_battery: b,
+        desktop_toasts: dev.notif.desktop,
         muted_apps: dev.notif.muted.clone(),
         app_sounds: dev.notif.app_sounds.clone(),
     };
@@ -1014,6 +1016,7 @@ pub fn run(
                     origin_y: m.origin_y,
                     width: m.width,
                     height: m.height,
+                    stream: 0,
                 });
             }
         }
@@ -1695,6 +1698,7 @@ mod config_roundtrip_tests {
             sound_warning: "none".into(),
             sound_error: "buzz.wav".into(),
             sound_low_battery: "none".into(),
+            desktop_toasts: true,
             muted_apps: vec!["VRCX".into()],
             app_sounds: [("Chatty".to_string(), "none".to_string()), ("VRCX".to_string(), "ping.wav".to_string())].into(),
         };

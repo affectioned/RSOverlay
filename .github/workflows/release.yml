@@ -139,7 +139,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
-            libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers
+            libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers \
+            libpipewire-0.3-dev libclang-dev pkg-config
 
       - name: Test
         run: cargo test --workspace --locked
@@ -151,7 +152,7 @@ jobs:
           if [ -f "docs/releases/${GITHUB_REF_NAME}.md" ]; then
             export RSO_NOTES="$(cat "docs/releases/${GITHUB_REF_NAME}.md")"
           fi
-          cargo build --release --locked -p rsoverlay-app
+          cargo build --release --locked -p rsoverlay-app --features pipewire
 
       - name: Package
         run: |

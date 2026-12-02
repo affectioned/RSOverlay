@@ -17,6 +17,8 @@
 
 mod mirror_source;
 #[cfg(not(windows))]
+mod mirror_linux;
+#[cfg(not(windows))]
 mod gpu_vulkan;
 mod device_icons;
 mod dictation;

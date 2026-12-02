@@ -343,6 +343,10 @@ pub struct NotificationsCfg {
     pub sound_warning: String,
     pub sound_error: String,
     pub sound_low_battery: String,
+    /// Linux: also show the desktop's own notifications (the
+    /// org.freedesktop.Notifications ones) as toasts in VR. Off until
+    /// asked: it reads every notification the desktop shows.
+    pub desktop_toasts: bool,
     /// Apps (their `sourceApp`) whose notifications skip the toast and
     /// sound; they still land in history.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -366,6 +370,7 @@ impl Default for NotificationsCfg {
             sound_warning: "builtin".into(),
             sound_error: "builtin".into(),
             sound_low_battery: "builtin".into(),
+            desktop_toasts: false,
             muted_apps: Vec::new(),
             app_sounds: Default::default(),
         }
