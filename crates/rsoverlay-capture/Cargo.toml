@@ -10,6 +10,10 @@ authors.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Where the saved portal choices live (the config folder).
+rsoverlay-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
@@ -34,3 +38,16 @@ windows = { workspace = true, features = [
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
 ] }
+
+[features]
+# Linux capture frames from PipeWire through libpipewire (needs
+# libpipewire-0.3-dev to build, libpipewire-0.3 at run time). Off by
+# default so the zig cross-compile check, which has no system libraries,
+# still builds; native CI and the release build turn it on.
+pipewire = ["dep:pipewire"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The XDG desktop portal (ScreenCast + RemoteDesktop) over D-Bus.
+zbus = "5"
+libc = "0.2"
+pipewire = { version = "0.10", optional = true }

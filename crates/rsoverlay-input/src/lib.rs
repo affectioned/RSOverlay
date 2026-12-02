@@ -4,7 +4,9 @@
 //!
 //! Windows: `SendInput` in absolute mode against the virtual desktop.
 //! Linux: keyboard through a uinput virtual device (`uinput.rs`, US layout);
-//! the mouse is not injected (there is no desktop capture to aim at yet).
+//! the mouse through the desktop portal's RemoteDesktop on the screen or
+//! window the user shared (`pointer.rs`), or a uinput absolute pointer
+//! when the portal can't.
 //! Other platforms: stub returning `Err`.
 
 use anyhow::Result;
@@ -23,6 +25,9 @@ pub struct MonitorGeom {
     pub origin_y: i32,
     pub width: u32,
     pub height: u32,
+    /// Linux: the PipeWire node of the shared stream these pixels are
+    /// on (0 on Windows, where `origin` places them on the desktop).
+    pub stream: u32,
 }
 
 pub mod elevation;
@@ -33,6 +38,8 @@ pub mod shortcut;
 pub mod touch;
 #[cfg(not(windows))]
 pub mod uinput;
+#[cfg(not(windows))]
+pub mod pointer;
 
 pub use shortcut::Shortcut;
 
@@ -191,23 +198,26 @@ fn wheel_impl(delta: i32, horizontal: bool) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn button_impl(_mon: &MonitorGeom, _px: i32, _py: i32, _btn: MouseButton, _down: bool) -> Result<()> {
-    anyhow::bail!("input injection only implemented on Windows")
+fn button_impl(mon: &MonitorGeom, px: i32, py: i32, btn: MouseButton, down: bool) -> Result<()> {
+    pointer::move_to(mon, px, py)?;
+    pointer::button(btn, down)
 }
 
 #[cfg(not(windows))]
-fn wheel_impl(_delta: i32, _horizontal: bool) -> Result<()> {
-    anyhow::bail!("input injection only implemented on Windows")
+fn wheel_impl(delta: i32, horizontal: bool) -> Result<()> {
+    pointer::wheel(delta, horizontal)
 }
 
 #[cfg(not(windows))]
-fn move_to_impl(_mon: &MonitorGeom, _px: i32, _py: i32) -> Result<()> {
-    anyhow::bail!("input injection only implemented on Windows")
+fn move_to_impl(mon: &MonitorGeom, px: i32, py: i32) -> Result<()> {
+    pointer::move_to(mon, px, py)
 }
 
 #[cfg(not(windows))]
-fn click_at_impl(_mon: &MonitorGeom, _px: i32, _py: i32, _btn: MouseButton) -> Result<()> {
-    anyhow::bail!("input injection only implemented on Windows")
+fn click_at_impl(mon: &MonitorGeom, px: i32, py: i32, btn: MouseButton) -> Result<()> {
+    pointer::move_to(mon, px, py)?;
+    pointer::button(btn, true)?;
+    pointer::button(btn, false)
 }
 
 #[cfg(not(windows))]
