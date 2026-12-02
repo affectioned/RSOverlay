@@ -13,6 +13,7 @@ pub mod mic;
 pub mod micmute;
 #[cfg(windows)]
 pub mod policy;
+pub mod pulse;
 pub mod typing;
 
 use std::sync::mpsc;
@@ -46,7 +47,6 @@ pub struct Snapshot {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(windows), allow(dead_code))]
 enum Cmd {
     MasterVolume(f32),
     MasterMute(bool),
@@ -162,7 +162,6 @@ pub fn app_label(image_path: &str) -> String {
 /// Collapse per-session rows into one row per pid (first session's
 /// level wins — Windows keeps a process's sessions in lockstep when
 /// changed through the mixer) and sort for a stable UI order.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn dedupe(mut sessions: Vec<AppSession>) -> Vec<AppSession> {
     let mut seen = std::collections::HashSet::new();
     sessions.retain(|s| seen.insert(s.pid));
@@ -346,13 +345,151 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use super::{Cmd, Snapshot};
+    use super::pulse::{self, Pacer};
+    use super::{Cmd, Level, Snapshot};
+    use std::collections::HashMap;
     use std::sync::{mpsc, Arc, Mutex};
+    use std::time::{Duration, Instant};
 
-    pub(super) fn worker(rx: mpsc::Receiver<Cmd>, _shared: Arc<Mutex<Snapshot>>) {
-        // No backend: park until the Mixer is dropped.
-        while rx.recv().is_ok() {}
+    /// How the worker notices events and commands between reads.
+    const TICK: Duration = Duration::from_millis(250);
+
+    /// What the last read found, for the commands that follow it.
+    #[derive(Default)]
+    struct State {
+        default_sink: Option<String>,
+        /// App row id -> its `sink-input` indices.
+        streams: HashMap<u32, Vec<u32>>,
     }
+
+    pub(super) fn worker(rx: mpsc::Receiver<Cmd>, shared: Arc<Mutex<Snapshot>>) {
+        if !pulse::available() {
+            tracing::warn!("audio: pactl not found; the volume mixer is unavailable");
+            // Park until the Mixer is dropped.
+            while rx.recv().is_ok() {}
+            return;
+        }
+        let hub = pulse::hub();
+        let mut pacer = Pacer::default();
+        let mut state = State::default();
+        let mut force = false;
+        loop {
+            if pacer.due(Instant::now(), hub.generation(), hub.alive(), force) {
+                force = false;
+                let snap = read(&mut state);
+                if let Ok(mut s) = shared.lock() {
+                    *s = snap;
+                }
+            }
+            match rx.recv_timeout(TICK) {
+                Ok(cmd) => {
+                    run(&state, cmd);
+                    while let Ok(cmd) = rx.try_recv() {
+                        run(&state, cmd);
+                    }
+                    force = true;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    fn read(state: &mut State) -> Snapshot {
+        state.default_sink = pulse::default_sink();
+        let master = match (&state.default_sink, pulse::sinks()) {
+            (Some(name), Some(sinks)) => sinks.iter().find(|s| &s.name == name).map(|s| s.level),
+            _ => None,
+        };
+        let (apps, streams) = pulse::group_streams(&pulse::streams().unwrap_or_default());
+        state.streams = streams;
+        Snapshot { master, apps }
+    }
+
+    fn run(state: &State, cmd: Cmd) {
+        let log = |what: &str, r: Result<(), String>| {
+            if let Err(e) = r {
+                tracing::warn!("audio: {what}: {e}");
+            }
+        };
+        match cmd {
+            Cmd::MasterVolume(v) => {
+                if let Some(sink) = &state.default_sink {
+                    log("master volume", pulse::act(&["set-sink-volume", sink, &pulse::percent_arg(v)]));
+                }
+            }
+            Cmd::MasterMute(m) => {
+                if let Some(sink) = &state.default_sink {
+                    log("master mute", pulse::act(&["set-sink-mute", sink, if m { "1" } else { "0" }]));
+                }
+            }
+            Cmd::AppVolume(id, v) => {
+                for i in state.streams.get(&id).into_iter().flatten() {
+                    log("app volume", pulse::act(&["set-sink-input-volume", &i.to_string(), &pulse::percent_arg(v)]));
+                }
+            }
+            Cmd::AppMute(id, m) => {
+                for i in state.streams.get(&id).into_iter().flatten() {
+                    log("app mute", pulse::act(&["set-sink-input-mute", &i.to_string(), if m { "1" } else { "0" }]));
+                }
+            }
+        }
+    }
+
+    /// For `--linux-selftest`: what the backend sees right now.
+    pub(super) fn report() -> String {
+        use std::fmt::Write;
+        let mut out = String::new();
+        if !pulse::available() {
+            return "audio: pactl not found (mixer, devices and mic mute unavailable)
+".into();
+        }
+        let line = |l: Level| format!("{:.0}%{}", l.volume * 100.0, if l.muted { " (muted)" } else { "" });
+        let mut st = State::default();
+        let snap = read(&mut st);
+        let _ = writeln!(out, "default sink:   {}", st.default_sink.as_deref().unwrap_or("none"));
+        match snap.master {
+            Some(l) => {
+                let _ = writeln!(out, "master:         {}", line(l));
+            }
+            None => {
+                let _ = writeln!(out, "master:         unavailable (no default sink, or the sound server isn't answering)");
+            }
+        }
+        let default_source = pulse::default_source();
+        let _ = writeln!(out, "default source: {}", default_source.as_deref().unwrap_or("none"));
+        for s in pulse::sources().unwrap_or_default() {
+            let tag = if default_source.as_deref() == Some(&s.name) { "*" } else { " " };
+            let _ = writeln!(out, "  {tag} source {} [{}] {}{}", s.description, s.name, line(s.level), if s.monitor { " (monitor, hidden)" } else { "" });
+        }
+        for s in pulse::sinks().unwrap_or_default() {
+            let tag = if st.default_sink.as_deref() == Some(&s.name) { "*" } else { " " };
+            let _ = writeln!(out, "  {tag} sink   {} [{}] {}", s.description, s.name, line(s.level));
+        }
+        let _ = writeln!(out, "app streams:    {}", if snap.apps.is_empty() { "none playing" } else { "" });
+        for a in &snap.apps {
+            let n = st.streams.get(&a.pid).map_or(0, Vec::len);
+            let _ = writeln!(out, "  {} {} ({n} stream{})", a.name, line(a.level), if n == 1 { "" } else { "s" });
+        }
+        out
+    }
+}
+
+/// Is the Linux audio backend usable (`pactl` installed)? Always true on
+/// Windows.
+pub fn available() -> bool {
+    #[cfg(windows)]
+    {
+        true
+    }
+    #[cfg(not(windows))]
+    pulse::available()
+}
+
+/// A text dump of what the audio backend sees (`rsoverlay --linux-selftest`).
+#[cfg(not(windows))]
+pub fn selftest_report() -> String {
+    imp::report()
 }
 
 #[cfg(test)]

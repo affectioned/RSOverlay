@@ -455,7 +455,7 @@ impl RestoreMarker for FileMarker {
 
 /// How often the worker looks at the default mic(s). Mutes done through
 /// Windows or a headset button show up within this.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 const POLL: Duration = Duration::from_millis(100);
 
 /// WASAPI endpoint-volume backend on its own COM thread. Polls
@@ -596,15 +596,69 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use super::MicSnapshot;
+    use super::{MicSnapshot, Target};
+    use crate::pulse::{self, Pacer};
     use std::sync::{mpsc, Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// How often the worker looks for commands; reads follow the sound
+    /// server's change events (see [`Pacer`]).
+    const TICK: Duration = Duration::from_millis(100);
 
     pub(super) fn worker(rx: mpsc::Receiver<(u64, String, bool)>, shared: Arc<Mutex<MicSnapshot>>) {
-        while let Ok((seq, ..)) = rx.recv() {
-            if let Ok(mut s) = shared.lock() {
-                s.acked = s.acked.max(seq);
+        if !pulse::available() {
+            tracing::warn!("mic mute: pactl not found");
+            // Commands are acknowledged anyway so the controller never waits.
+            while let Ok((seq, ..)) = rx.recv() {
+                if let Ok(mut s) = shared.lock() {
+                    s.acked = s.acked.max(seq);
+                }
+            }
+            return;
+        }
+        let hub = pulse::hub();
+        let mut pacer = Pacer::default();
+        let mut acked = 0;
+        let mut force = false;
+        loop {
+            let mut cmds = Vec::new();
+            match rx.recv_timeout(TICK) {
+                Ok(c) => cmds.push(c),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+            while let Ok(c) = rx.try_recv() {
+                cmds.push(c);
+            }
+            for (seq, id, muted) in cmds {
+                if let Err(err) = pulse::act(&["set-source-mute", &id, if muted { "1" } else { "0" }]) {
+                    tracing::warn!("mic mute: couldn't set mute on {id}: {err}");
+                }
+                acked = acked.max(seq);
+                force = true;
+            }
+            if pacer.due(Instant::now(), hub.generation(), hub.alive(), force) {
+                force = false;
+                let targets = read_targets();
+                if let Ok(mut s) = shared.lock() {
+                    *s = MicSnapshot { targets, acked };
+                }
+            } else if let Ok(mut s) = shared.lock() {
+                s.acked = acked;
             }
         }
+    }
+
+    /// The default recording device (PulseAudio has one default for calls
+    /// and everything else; every default source is muted, like Windows'
+    /// Default and Communications roles). Monitors aren't microphones.
+    fn read_targets() -> Vec<Target> {
+        let (Some(default), Some(sources)) = (pulse::default_source(), pulse::sources()) else { return Vec::new() };
+        sources
+            .into_iter()
+            .filter(|s| s.name == default && !s.monitor)
+            .map(|s| Target { id: s.name, name: s.description, muted: s.level.muted })
+            .collect()
     }
 }
 

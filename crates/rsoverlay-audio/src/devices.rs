@@ -82,7 +82,6 @@ pub fn arrange(mut list: Vec<Device>, default_id: Option<&str>, comms_id: Option
 }
 
 #[derive(Debug)]
-#[cfg_attr(not(windows), allow(dead_code))]
 enum Cmd {
     Refresh,
     SetDefault(Flow, String),
@@ -166,7 +165,6 @@ pub fn switched_message(flow: Flow, name: &str, result: &Result<(), String>) -> 
 
 /// How long the worker waits for a command before looping (the channel
 /// closing ends it).
-#[cfg_attr(not(windows), allow(dead_code))]
 const IDLE: Duration = Duration::from_secs(5);
 
 #[cfg(windows)]
@@ -321,14 +319,92 @@ pub(crate) use imp::{friendly_name, id_of};
 
 #[cfg(not(windows))]
 mod imp {
-    use super::{Cmd, Shared};
+    use super::{arrange, switched_message, Cmd, Device, DeviceLists, Flow, Shared, IDLE};
+    use crate::pulse::{self, Pacer, PulseDevice};
     use std::sync::{mpsc, Arc, Mutex};
+    use std::time::Instant;
 
     pub(super) fn worker(rx: mpsc::Receiver<Cmd>, shared: Arc<Mutex<Shared>>) {
-        if let Ok(mut s) = shared.lock() {
-            s.loaded = true;
+        if !pulse::available() {
+            tracing::warn!("audio devices: pactl not found");
+            if let Ok(mut s) = shared.lock() {
+                s.loaded = true;
+            }
+            while rx.recv().is_ok() {}
+            return;
         }
-        while rx.recv().is_ok() {}
+        let hub = pulse::hub();
+        let mut pacer = Pacer::default();
+        loop {
+            let first = match rx.recv_timeout(IDLE) {
+                Ok(c) => Some(c),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            };
+            let mut cmds: Vec<Cmd> = first.into_iter().collect();
+            while let Ok(c) = rx.try_recv() {
+                cmds.push(c);
+            }
+            let mut message = None;
+            let mut force = false;
+            for c in cmds {
+                if let Cmd::SetDefault(flow, id) = c {
+                    let r = set_default(flow, &id);
+                    let name = name_of(flow, &id).unwrap_or_else(|| id.clone());
+                    if let Err(e) = &r {
+                        tracing::warn!("audio devices: switching {flow:?} to {name}: {e}");
+                    }
+                    message = Some(switched_message(flow, &name, &r));
+                    force = true;
+                }
+            }
+            // The card asks for a refresh about every 1.5 s while it is on
+            // screen; each read runs pactl a few times, so only read when
+            // something changed (or as the slow safety net).
+            if !pacer.due(Instant::now(), hub.generation(), hub.alive(), force) && message.is_none() && !first_listing(&shared) {
+                continue;
+            }
+            let lists = read();
+            if let Ok(mut s) = shared.lock() {
+                if let Some(l) = lists {
+                    s.lists = l;
+                }
+                s.loaded = true;
+                if message.is_some() {
+                    s.message = message;
+                }
+            }
+        }
+    }
+
+    fn first_listing(shared: &Mutex<Shared>) -> bool {
+        shared.lock().is_ok_and(|s| !s.loaded)
+    }
+
+    fn set_default(flow: Flow, id: &str) -> Result<(), String> {
+        pulse::act(&[if flow == Flow::Output { "set-default-sink" } else { "set-default-source" }, id])
+    }
+
+    fn name_of(flow: Flow, id: &str) -> Option<String> {
+        let list = if flow == Flow::Output { pulse::sinks() } else { pulse::sources() }?;
+        list.into_iter().find(|d| d.name == id).map(|d| d.description)
+    }
+
+    /// Both lists, `None` when the sound server doesn't answer.
+    fn read() -> Option<DeviceLists> {
+        let (sinks, sources) = (pulse::sinks()?, pulse::sources()?);
+        let (def_sink, def_source) = (pulse::default_sink(), pulse::default_source());
+        Some(DeviceLists {
+            outputs: arrange(devices(sinks, false), def_sink.as_deref(), def_sink.as_deref()),
+            inputs: arrange(devices(sources, true), def_source.as_deref(), def_source.as_deref()),
+        })
+    }
+
+    fn devices(list: Vec<PulseDevice>, hide_monitors: bool) -> Vec<Device> {
+        list.into_iter()
+            .filter(|d| !(hide_monitors && d.monitor))
+            .map(|d| Device { id: d.name, name: d.description, default: false, communications: false })
+            .collect()
     }
 }
 

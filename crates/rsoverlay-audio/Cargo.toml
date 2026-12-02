@@ -8,6 +8,7 @@ authors.workspace = true
 
 [dependencies]
 tracing.workspace = true
+serde_json.workspace = true
 rsoverlay-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -22,3 +23,7 @@ windows = { workspace = true, features = [
     "Win32_Devices_FunctionDiscovery",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# prctl(PR_SET_PDEATHSIG) for the `pactl subscribe` child.
+libc = "0.2"
