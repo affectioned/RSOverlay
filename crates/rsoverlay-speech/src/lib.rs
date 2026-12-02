@@ -9,12 +9,16 @@
 //! All the work happens on one background thread; the UI polls
 //! [`Speech::poll`] for status lines and the finished text.
 
+#[cfg(windows)]
 mod vulkan;
 
 use rsoverlay_core::config::{VoiceCompute, VoiceModel};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
+#[cfg(windows)]
 use tracing::{info, warn};
 
 /// A Whisper model file from whisper.cpp's model repository.
@@ -56,6 +60,7 @@ pub enum Event {
     Error(String),
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 enum Job {
     Transcribe { audio: Vec<f32>, model: VoiceModel, compute: VoiceCompute },
     /// Load the model and run a second of silence through it, so the
@@ -108,6 +113,7 @@ pub fn device_label(choice: Choice, gpu: Option<&str>) -> String {
 
 /// The first GPU ggml sees (after a context was created): its name and
 /// free video memory, MiB.
+#[cfg(windows)]
 fn gpu_info() -> Option<(String, u64)> {
     use whisper_rs_sys as sys;
     unsafe {
@@ -126,6 +132,7 @@ fn gpu_info() -> Option<(String, u64)> {
     None
 }
 
+#[cfg(windows)]
 fn gpu_name() -> Option<String> {
     gpu_info().map(|g| g.0)
 }
@@ -174,6 +181,18 @@ impl Speech {
     }
 }
 
+/// Linux (phase 1): whisper.cpp isn't built there yet, so voice typing
+/// answers every job with an error the UI shows.
+#[cfg(not(windows))]
+fn worker(_dir: PathBuf, jobs: mpsc::Receiver<Job>, events: mpsc::Sender<Event>) {
+    while let Ok(job) = jobs.recv() {
+        if matches!(job, Job::Transcribe { .. }) {
+            let _ = events.send(Event::Error("Voice typing isn't available on Linux yet".into()));
+        }
+    }
+}
+
+#[cfg(windows)]
 struct Loaded {
     model: VoiceModel,
     /// The GPU was asked for (it may still have ended up on the CPU).
@@ -184,12 +203,14 @@ struct Loaded {
     last_used: Instant,
 }
 
+#[cfg(windows)]
 #[derive(Default)]
 struct Engine {
     loaded: Option<Loaded>,
     gpu_failed: bool,
 }
 
+#[cfg(windows)]
 fn worker(dir: PathBuf, jobs: mpsc::Receiver<Job>, events: mpsc::Sender<Event>) {
     whisper_rs::install_logging_hooks();
     let mut eng = Engine::default();
@@ -229,6 +250,7 @@ fn worker(dir: PathBuf, jobs: mpsc::Receiver<Job>, events: mpsc::Sender<Event>) 
 }
 
 /// Create the context for a model on the GPU or the CPU.
+#[cfg(windows)]
 fn load(path: &Path, name: &str, gpu: bool) -> anyhow::Result<whisper_rs::WhisperContext> {
     let mut p = whisper_rs::WhisperContextParameters::default();
     p.use_gpu(gpu);
@@ -236,6 +258,7 @@ fn load(path: &Path, name: &str, gpu: bool) -> anyhow::Result<whisper_rs::Whispe
 }
 
 /// `events`: None for a silent warm-up (no status lines, no download).
+#[cfg(windows)]
 fn run(dir: &Path, eng: &mut Engine, audio: &[f32], model: VoiceModel, compute: VoiceCompute, events: Option<&mpsc::Sender<Event>>) -> anyhow::Result<String> {
     use anyhow::Context;
     // whisper.cpp is built for AVX2 (see .cargo/config.toml).
@@ -319,6 +342,7 @@ fn run(dir: &Path, eng: &mut Engine, audio: &[f32], model: VoiceModel, compute: 
     }
 }
 
+#[cfg(windows)]
 fn transcribe(ctx: &whisper_rs::WhisperContext, audio: &[f32], gpu: bool) -> anyhow::Result<String> {
     let t0 = Instant::now();
     let free_before = if gpu { gpu_info().map(|g| g.1) } else { None };

@@ -46,6 +46,7 @@ pub struct Snapshot {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
 enum Cmd {
     MasterVolume(f32),
     MasterMute(bool),
@@ -161,6 +162,7 @@ pub fn app_label(image_path: &str) -> String {
 /// Collapse per-session rows into one row per pid (first session's
 /// level wins — Windows keeps a process's sessions in lockstep when
 /// changed through the mixer) and sort for a stable UI order.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn dedupe(mut sessions: Vec<AppSession>) -> Vec<AppSession> {
     let mut seen = std::collections::HashSet::new();
     sessions.retain(|s| seen.insert(s.pid));

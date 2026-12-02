@@ -12,6 +12,9 @@ pub mod mirror;
 pub mod panel_view;
 #[cfg(windows)]
 pub mod shared;
+#[cfg(not(windows))]
+#[path = "shared_unsupported.rs"]
+pub mod shared;
 
 use anyhow::{Context, Result};
 use rsoverlay_core::RuntimeMode;

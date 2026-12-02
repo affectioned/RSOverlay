@@ -97,6 +97,7 @@ impl Drop for Recorder {
 }
 
 /// Peak absolute value.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn peak(s: &[f32]) -> f32 {
     s.iter().fold(0.0f32, |m, v| m.max(v.abs()))
 }

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 /// Largest file we'll try to decode.
 const MAX_FILE: u64 = 25 << 20;
 /// Longest edge after decoding (plenty for a ~0.3 m wide wrist panel).
+#[cfg_attr(not(windows), allow(dead_code))]
 const MAX_EDGE: u32 = 1024;
 
 /// `%APPDATA%\RSOverlay\backgrounds`.

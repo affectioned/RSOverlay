@@ -6,7 +6,8 @@
 //! follow-up milestone moves this to a zero-copy GPU-to-GPU path via shared
 //! handles to meet the <16 ms latency target.
 //!
-//! Unix / macOS stubs out to a no-op.
+//! Linux (phase 1): nothing is captured yet; `unsupported` has stand-ins
+//! that fail with [`NOT_AVAILABLE`].
 
 #[cfg(not(windows))]
 use anyhow::Result;
@@ -48,6 +49,11 @@ pub mod window;
 pub mod thumbnail;
 #[cfg(windows)]
 pub use window::{enumerate_windows, find_window, WindowCapture, WindowInfo};
+
+#[cfg(not(windows))]
+mod unsupported;
+#[cfg(not(windows))]
+pub use unsupported::{enumerate_windows, find_window, window, SharedCapture, WindowCapture, WindowInfo, NOT_AVAILABLE};
 
 #[cfg(not(windows))]
 pub fn enumerate_monitors() -> Result<Vec<MonitorInfo>> {

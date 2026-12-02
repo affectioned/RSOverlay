@@ -455,6 +455,7 @@ impl RestoreMarker for FileMarker {
 
 /// How often the worker looks at the default mic(s). Mutes done through
 /// Windows or a headset button show up within this.
+#[cfg_attr(not(windows), allow(dead_code))]
 const POLL: Duration = Duration::from_millis(100);
 
 /// WASAPI endpoint-volume backend on its own COM thread. Polls

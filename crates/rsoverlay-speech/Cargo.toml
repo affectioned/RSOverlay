@@ -9,9 +9,13 @@ authors.workspace = true
 [dependencies]
 anyhow.workspace = true
 tracing.workspace = true
+rsoverlay-core.workspace = true
+
+# Voice typing is Windows-only for now (whisper.cpp's Vulkan build is not
+# set up for Linux yet).
+[target.'cfg(windows)'.dependencies]
 whisper-rs = { version = "0.16", default-features = false, features = ["tracing_backend", "vulkan"] }
 whisper-rs-sys = { version = "0.15", default-features = false }
-rsoverlay-core.workspace = true
 
 [dev-dependencies]
 tracing-subscriber.workspace = true

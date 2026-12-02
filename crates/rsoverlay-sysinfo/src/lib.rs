@@ -367,18 +367,122 @@ mod imp {
     }
 }
 
+/// Linux: CPU, RAM and our own footprint from `/proc` (no GPU numbers:
+/// those need each vendor's own interface).
 #[cfg(not(windows))]
 mod imp {
-    use super::Snapshot;
-    use std::sync::atomic::AtomicBool;
+    use super::{cpu_pct, own_cpu_pct, proc, Own, Snapshot, INTERVAL};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
-    pub(super) fn worker(_shared: Arc<Mutex<Snapshot>>, _stop: Arc<AtomicBool>) {}
+    pub(super) fn worker(shared: Arc<Mutex<Snapshot>>, stop: Arc<AtomicBool>) {
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+        let read = |p: &str| std::fs::read_to_string(p).ok();
+        let mut prev = read("/proc/stat").and_then(|t| proc::cpu_times(&t));
+        let mut prev_own = read("/proc/self/stat").and_then(|t| proc::own_ticks(&t));
+        let mut prev_wall = std::time::Instant::now();
+        let mut wait = std::time::Duration::from_millis(250);
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(wait);
+            wait = INTERVAL;
+            let stat = read("/proc/stat");
+            let now = stat.as_deref().and_then(proc::cpu_times);
+            let mut snap = Snapshot { cpu_pct: prev.zip(now).and_then(|(p, n)| cpu_pct(p, n)), ..Default::default() };
+            prev = now;
+            if let Some((used, total)) = read("/proc/meminfo").and_then(|t| proc::memory(&t)) {
+                snap.ram_used = used;
+                snap.ram_total = total;
+            }
+            let now_own = read("/proc/self/stat").and_then(|t| proc::own_ticks(&t));
+            let wall = prev_wall.elapsed().as_secs_f64();
+            prev_wall = std::time::Instant::now();
+            snap.own = Own {
+                cpu_pct: prev_own.zip(now_own).and_then(|(p, n)| own_cpu_pct(p, n, wall, cores)),
+                ram: read("/proc/self/statm").and_then(|t| proc::resident_bytes(&t)).unwrap_or(0),
+                vram: None,
+            };
+            prev_own = now_own;
+            if let Ok(mut s) = shared.lock() {
+                *s = snap;
+            }
+        }
+    }
+}
+
+/// Parsers for the `/proc` files the Linux sampler reads. Pure, so they
+/// are tested on every platform.
+#[cfg_attr(windows, allow(dead_code))]
+mod proc {
+    /// Kernel clock ticks per second (`USER_HZ`: 100 on every Linux
+    /// that matters).
+    const USER_HZ: u64 = 100;
+
+    /// `(idle, kernel, user)` of the whole machine from `/proc/stat`'s
+    /// first line, in the shape [`super::cpu_pct`] wants (kernel includes
+    /// idle): idle = idle + iowait, kernel = system + idle + iowait + irq
+    /// + softirq, user = user + nice.
+    pub fn cpu_times(stat: &str) -> Option<(u64, u64, u64)> {
+        let line = stat.lines().next()?.strip_prefix("cpu ")?;
+        let f: Vec<u64> = line.split_whitespace().map(|n| n.parse().ok()).collect::<Option<_>>()?;
+        let at = |i: usize| f.get(i).copied().unwrap_or(0);
+        let (user, nice, system, idle, iowait, irq, softirq) = (at(0), at(1), at(2), at(3), at(4), at(5), at(6));
+        Some((idle + iowait, system + idle + iowait + irq + softirq, user + nice))
+    }
+
+    /// `(used, total)` bytes from `/proc/meminfo` (used = total - available).
+    pub fn memory(meminfo: &str) -> Option<(u64, u64)> {
+        let kb = |key: &str| -> Option<u64> {
+            let rest = meminfo.lines().find_map(|l| l.strip_prefix(key))?;
+            rest.trim().strip_suffix("kB")?.trim().parse::<u64>().ok().map(|k| k * 1024)
+        };
+        let (total, avail) = (kb("MemTotal:")?, kb("MemAvailable:")?);
+        Some((total.saturating_sub(avail), total))
+    }
+
+    /// Our own CPU time (user + system) from `/proc/self/stat`, in the
+    /// 100 ns ticks [`super::own_cpu_pct`] wants. The command name is in
+    /// parentheses and may contain spaces, so fields count from the last `)`.
+    pub fn own_ticks(stat: &str) -> Option<u64> {
+        let after = &stat[stat.rfind(')')? + 1..];
+        let f: Vec<&str> = after.split_whitespace().collect();
+        // After the name: state is field 3, utime 14, stime 15 (1-based).
+        let (utime, stime): (u64, u64) = (f.get(11)?.parse().ok()?, f.get(12)?.parse().ok()?);
+        Some((utime + stime) * (10_000_000 / USER_HZ))
+    }
+
+    /// Resident set size in bytes from `/proc/self/statm` (pages: 4 KiB).
+    pub fn resident_bytes(statm: &str) -> Option<u64> {
+        statm.split_whitespace().nth(1)?.parse::<u64>().ok().map(|p| p * 4096)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proc_files_parse() {
+        let stat = "cpu  100 10 50 800 40 5 5 0 0 0
+cpu0 1 1 1 1 1 1 1 0 0 0
+";
+        assert_eq!(proc::cpu_times(stat), Some((840, 900, 110)));
+        assert_eq!(proc::cpu_times("intr 1 2 3"), None);
+        // Busy share between two samples: (900-840) kernel-without-idle + user.
+        assert_eq!(cpu_pct((0, 0, 0), (840, 900, 110)), Some((100.0 * (1.0 - 840.0 / 1010.0)) as f32));
+
+        let mem = "MemTotal:       16000000 kB
+MemFree:  1000 kB
+MemAvailable:    4000000 kB
+";
+        assert_eq!(proc::memory(mem), Some((12_000_000 * 1024, 16_000_000 * 1024)));
+        assert_eq!(proc::memory("MemTotal: 1 kB"), None);
+
+        // The command name may hold spaces and parentheses.
+        let own = "123 (my (odd) app) S 1 123 123 0 -1 4194304 100 0 0 0 250 50 0 0 20 0 8 0 1000 1 2";
+        assert_eq!(proc::own_ticks(own), Some(300 * 100_000));
+        assert_eq!(proc::own_ticks("garbage"), None);
+        assert_eq!(proc::resident_bytes("5000 2500 100 1 0 300 0"), Some(2500 * 4096));
+    }
 
     #[test]
     fn cpu_from_deltas() {

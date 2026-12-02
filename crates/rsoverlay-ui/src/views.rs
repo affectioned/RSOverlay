@@ -1568,6 +1568,9 @@ impl DevView {
                     rp.allocate_rect(r.min_rect(), egui::Sense::hover());
                 });
             }
+            Page::Desktop if !crate::platform::CAPTURE => {
+                crate::platform::not_available_card(ui, "Desktop", "Desktop and window capture", accent);
+            }
             Page::Desktop if self.dock_layout => {
                 // VR: pick a window/monitor to pop out as its own overlay.
                 // Refresh the list every 2 s while this page is open.
@@ -1729,6 +1732,10 @@ fn help_card(ui: &mut egui::Ui, tutorial: &mut crate::tutorial::Tutorial, accent
 /// Returns true when "Restart as admin now" is clicked.
 fn admin_card(ui: &mut egui::Ui, run_as_admin: &mut bool, elevated: bool, accent: egui::Color32) -> bool {
     let mut restart = false;
+    // No UAC off Windows: nothing to set.
+    if !crate::platform::ELEVATION {
+        return restart;
+    }
     theme::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         card_header(ui, icons::SETTINGS, "Administrator", accent);
@@ -2365,6 +2372,11 @@ fn keyboard_favourites(ui: &mut egui::Ui, favs: &mut rsoverlay_core::kbfav::KbFa
 /// Settings › Keyboard: voice typing (the mic button on the keyboard).
 fn voice_typing(ui: &mut egui::Ui, kb: &mut KeyboardPrefs) {
     use rsoverlay_core::config::{VoiceCompute, VoiceModel};
+    if !crate::platform::VOICE_TYPING {
+        ui.label(theme::body_muted("Voice typing")).on_hover_text("The mic button on the VR keyboard.");
+        ui.label(theme::body_muted(&crate::platform::not_available_text("Voice typing")));
+        return;
+    }
     ui.label(theme::body_muted("Voice typing")).on_hover_text(
         "The mic button on the VR keyboard: speak, press it again, and the text is typed (or added to your VRChat message). Speech is recognised on this PC (Whisper); nothing is sent anywhere.",
     );
@@ -2430,6 +2442,11 @@ fn microphone_card(ui: &mut egui::Ui, cfg: &mut rsoverlay_core::config::MicCfg, 
         ui.set_width(ui.available_width());
         card_header(ui, icons::MIC, "Microphone", accent);
         ui.add_space(6.0);
+        if !crate::platform::AUDIO {
+            ui.label(theme::body_muted(&crate::platform::not_available_text("Microphone mute")));
+            ui.label(theme::body_muted("Windows only for now."));
+            return;
+        }
         ui.label(theme::body_muted("Mutes your Windows microphone itself, so Discord, VRChat and every other app go silent at once."));
         ui.horizontal_wrapped(|ui| {
             ui.label(theme::body_muted("Mode"));
@@ -2645,6 +2662,8 @@ fn notifications_card(
                 let _ = std::fs::create_dir_all(&dir);
                 #[cfg(windows)]
                 let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                #[cfg(not(windows))]
+                let _ = std::process::Command::new("xdg-open").arg(&dir).env_remove("LD_LIBRARY_PATH").spawn();
             }
         })
         .response

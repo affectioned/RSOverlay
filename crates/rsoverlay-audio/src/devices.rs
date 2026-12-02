@@ -82,6 +82,7 @@ pub fn arrange(mut list: Vec<Device>, default_id: Option<&str>, comms_id: Option
 }
 
 #[derive(Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
 enum Cmd {
     Refresh,
     SetDefault(Flow, String),
@@ -165,6 +166,7 @@ pub fn switched_message(flow: Flow, name: &str, result: &Result<(), String>) -> 
 
 /// How long the worker waits for a command before looping (the channel
 /// closing ends it).
+#[cfg_attr(not(windows), allow(dead_code))]
 const IDLE: Duration = Duration::from_secs(5);
 
 #[cfg(windows)]
