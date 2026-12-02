@@ -45,6 +45,35 @@ pub struct D3D12TextureData_t {
     pub m_nNodeMask: u32,
 }
 
+/// `VRVulkanTextureData_t` (openvr_capi.h, same at v1.12.5 and v2.5.1):
+/// what OpenVR reads from `Texture_t.handle` for `ETextureType_Vulkan`.
+/// The `Vk*` handles are dispatchable (pointers); `m_nImage` is a
+/// non-dispatchable `VkImage` (a u64 even on 32-bit).
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct VRVulkanTextureData_t {
+    pub m_nImage: u64,
+    pub m_pDevice: *mut c_void,
+    pub m_pPhysicalDevice: *mut c_void,
+    pub m_pInstance: *mut c_void,
+    pub m_pQueue: *mut c_void,
+    pub m_nQueueFamilyIndex: u32,
+    pub m_nWidth: u32,
+    pub m_nHeight: u32,
+    pub m_nFormat: u32,
+    pub m_nSampleCount: u32,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(std::mem::offset_of!(VRVulkanTextureData_t, m_nImage) == 0);
+    assert!(std::mem::offset_of!(VRVulkanTextureData_t, m_pDevice) == 8);
+    assert!(std::mem::offset_of!(VRVulkanTextureData_t, m_pQueue) == 32);
+    assert!(std::mem::offset_of!(VRVulkanTextureData_t, m_nQueueFamilyIndex) == 40);
+    assert!(std::mem::offset_of!(VRVulkanTextureData_t, m_nSampleCount) == 56);
+    assert!(std::mem::size_of::<VRVulkanTextureData_t>() == 64);
+};
+
 pub type EColorSpace = i32;
 pub const EColorSpace_Auto: EColorSpace = 0;
 pub const EColorSpace_Gamma: EColorSpace = 1;
@@ -210,8 +239,13 @@ pub struct IVRSystemFnTable {
     pub GetProjectionRaw: unsafe extern "system" fn(eEye: i32, pfLeft: *mut f32, pfRight: *mut f32, pfTop: *mut f32, pfBottom: *mut f32), // 2
     pub _pad_00b0: [*const c_void; 2], // 3 ComputeDistortion, 4 GetEyeToHeadTransform
     pub GetTimeSinceLastVsync: unsafe extern "system" fn(pfSecondsSinceLastVsync: *mut f32, pulFrameCounter: *mut u64) -> bool, // 5
-    /// Slots 6..=10: adapter / display. Unused here.
-    pub _pad_00: [*const c_void; 5],
+    /// Slots 6..=7: GetD3D9AdapterIndex, GetDXGIOutputInfo. Unused here.
+    pub _pad_00: [*const c_void; 2],
+    /// Slot 8 (IVRSystem_022): the VkPhysicalDevice the headset is
+    /// attached to, for a Vulkan app on a multi-GPU box.
+    pub GetOutputDevice: unsafe extern "system" fn(pnDevice: *mut u64, textureType: ETextureType, pInstance: *mut c_void), // 8
+    /// Slots 9..=10: IsDisplayOnDesktop, SetDisplayVisibility. Unused here.
+    pub _pad_00a2: [*const c_void; 2],
     pub GetDeviceToAbsoluteTrackingPose: unsafe extern "system" fn(eOrigin: ETrackingUniverseOrigin, fPredictedSecondsToPhotonsFromNow: f32, pTrackedDevicePoseArray: *mut TrackedDevicePose_t, unTrackedDevicePoseArrayCount: u32), // 11
     pub _pad_00b: [*const c_void; 1], // 12 ResetSeatedZeroPose
     pub GetSeatedZeroPoseToStandingAbsoluteTrackingPose: unsafe extern "system" fn() -> HmdMatrix34_t, // 13
@@ -236,8 +270,15 @@ pub struct IVRSystemFnTable {
 }
 
 /// VREvent_t. Only the header is read; `data` is the 48-byte union
-/// (largest member: VREvent_Reserved_t), 8-aligned, so 64 bytes total.
-#[repr(C)]
+/// (largest member: VREvent_Reserved_t), 8-aligned, so 64 bytes total on
+/// Windows (60 on Linux).
+/// openvr.h packs this with pack(4) on Linux/macOS ("originally defined
+/// mis-packed on Linux, preserved for compatibility") and naturally on
+/// Windows; reading it with the Windows layout on Linux shifts every
+/// field after the first u64/double (laser clicks went nowhere on a
+/// Steam Frame).
+#[cfg_attr(windows, repr(C))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 #[derive(Copy, Clone, Debug, Default)]
 pub struct VREvent_t {
     pub eventType: u32,
@@ -267,11 +308,12 @@ pub const VROverlayInputMethod_Mouse: i32 = 1;
 
 const _: () = {
     const P: usize = std::mem::size_of::<*const c_void>();
+    assert!(std::mem::offset_of!(IVRSystemFnTable, GetOutputDevice) == 8 * P);
     assert!(std::mem::offset_of!(IVRSystemFnTable, PollNextEvent) == 29 * P);
     assert!(std::mem::offset_of!(IVRSystemFnTable, TriggerHapticPulse) == 35 * P);
     assert!(std::mem::offset_of!(IVRSystemFnTable, AcknowledgeQuit_Exiting) == 43 * P);
-    assert!(std::mem::offset_of!(VREvent_t, data) == 16);
-    assert!(std::mem::size_of::<VREvent_t>() == 64);
+    assert!(std::mem::offset_of!(VREvent_t, data) == if cfg!(windows) { 16 } else { 12 });
+    assert!(std::mem::size_of::<VREvent_t>() == if cfg!(windows) { 64 } else { 60 });
 };
 
 // ---------------------------------------------------------------------------
@@ -319,10 +361,15 @@ pub struct HmdVector2_t {
     pub v: [f32; 2],
 }
 
-/// Natural (8-byte) packing on Windows — the header only forces
-/// pack(4) on Linux/macOS — so there's a 4-byte hole after
-/// unPacketNum and the struct is 64 bytes.
-#[repr(C)]
+/// Natural (8-byte) packing on Windows, so there's a 4-byte hole after
+/// unPacketNum and the struct is 64 bytes; pack(4) on Linux/macOS, 60.
+/// openvr.h packs this with pack(4) on Linux/macOS ("originally defined
+/// mis-packed on Linux, preserved for compatibility") and naturally on
+/// Windows; reading it with the Windows layout on Linux shifts every
+/// field after the first u64/double (laser clicks went nowhere on a
+/// Steam Frame).
+#[cfg_attr(windows, repr(C))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 #[derive(Copy, Clone, Debug, Default)]
 pub struct VRControllerState_t {
     pub unPacketNum: u32,
@@ -370,8 +417,8 @@ const _: () = {
     assert!(std::mem::offset_of!(IVRSystemFnTable, GetTrackedDeviceIndexForControllerRole) == 17 * P);
     assert!(std::mem::offset_of!(IVRSystemFnTable, GetControllerState) == 33 * P);
     assert!(std::mem::offset_of!(IVRSystemFnTable, TriggerHapticPulse) == 35 * P);
-    assert!(std::mem::size_of::<VRControllerState_t>() == 64);
-    assert!(std::mem::offset_of!(VRControllerState_t, ulButtonPressed) == 8);
+    assert!(std::mem::size_of::<VRControllerState_t>() == if cfg!(windows) { 64 } else { 60 });
+    assert!(std::mem::offset_of!(VRControllerState_t, ulButtonPressed) == if cfg!(windows) { 8 } else { 4 });
     assert!(std::mem::size_of::<TrackedDevicePose_t>() == 80);
     assert!(std::mem::size_of::<VROverlayIntersectionParams_t>() == 28);
     assert!(std::mem::size_of::<VROverlayIntersectionResults_t>() == 36);
@@ -504,6 +551,13 @@ pub struct IVRCompositorFnTable {
     pub GetFrameTimings: unsafe extern "system" fn(pTiming: *mut Compositor_FrameTiming, nFrames: u32) -> u32, // 11
     pub GetFrameTimeRemaining: *const c_void,            // 12
     pub GetCumulativeStats: unsafe extern "system" fn(pStats: *mut Compositor_CumulativeStats, nStatsSizeInBytes: u32), // 13
+    /// Slots 14..=40: pacing, fade, skybox, mirror windows, GL/D3D11
+    /// mirror textures. Unused here.
+    pub _pad_compositor: [*const c_void; 27],
+    /// `pchValue` receives a space-separated extension list; returns the
+    /// size needed including the nul (0 = none). (Linux Vulkan path.)
+    pub GetVulkanInstanceExtensionsRequired: unsafe extern "system" fn(pchValue: *mut c_char, unBufferSize: u32) -> u32, // 41
+    pub GetVulkanDeviceExtensionsRequired: unsafe extern "system" fn(pPhysicalDevice: *mut c_void, pchValue: *mut c_char, unBufferSize: u32) -> u32, // 42
 }
 
 /// `Compositor_CumulativeStats`: counters of the running game since it
@@ -536,9 +590,15 @@ pub struct Compositor_CumulativeStats {
     pub m_nNumFramesWithDepth: u32,
 }
 
-/// `Compositor_FrameTiming` (natural alignment: no #pragma pack in the
-/// header for it). `m_nSize` must be set before the call.
-#[repr(C)]
+/// `Compositor_FrameTiming` (natural alignment on Windows; pack(4) on
+/// Linux/macOS, 188 bytes). `m_nSize` must be set before the call.
+/// openvr.h packs this with pack(4) on Linux/macOS ("originally defined
+/// mis-packed on Linux, preserved for compatibility") and naturally on
+/// Windows; reading it with the Windows layout on Linux shifts every
+/// field after the first u64/double (laser clicks went nowhere on a
+/// Steam Frame).
+#[cfg_attr(windows, repr(C))]
+#[cfg_attr(not(windows), repr(C, packed(4)))]
 #[derive(Clone, Copy)]
 #[allow(non_snake_case)]
 pub struct Compositor_FrameTiming {
@@ -591,9 +651,11 @@ const _: () = {
     assert!(std::mem::offset_of!(Compositor_FrameTiming, m_flClientFrameIntervalMs) == 56);
     assert!(std::mem::offset_of!(Compositor_FrameTiming, m_HmdPose) == 96);
     assert!(std::mem::offset_of!(Compositor_FrameTiming, m_flTransferLatencyMs) == 184);
-    assert!(std::mem::size_of::<Compositor_FrameTiming>() == 192);
+    assert!(std::mem::size_of::<Compositor_FrameTiming>() == if cfg!(windows) { 192 } else { 188 });
     assert!(std::mem::offset_of!(IVRCompositorFnTable, GetFrameTimeRemaining) == 12 * P);
     assert!(std::mem::offset_of!(IVRCompositorFnTable, GetCumulativeStats) == 13 * P);
+    assert!(std::mem::offset_of!(IVRCompositorFnTable, GetVulkanInstanceExtensionsRequired) == 41 * P);
+    assert!(std::mem::offset_of!(IVRCompositorFnTable, GetVulkanDeviceExtensionsRequired) == 42 * P);
     // 16 × u32 = 64, then five 8-aligned doubles → 104, u32 → 108, padded to 112.
     assert!(std::mem::offset_of!(Compositor_CumulativeStats, m_nNumFrameSubmits) == 60);
     assert!(std::mem::offset_of!(Compositor_CumulativeStats, m_flSumCompositorCPUTimeMS) == 64);
