@@ -189,11 +189,13 @@ SteamVR-on-Linux plumbing is proven on the easy one:
    restore tokens keep screens), the mouse through the portal's
    RemoteDesktop (uinput absolute pointer as fallback), desktop
    notifications as toasts (opt-in), voice typing (parec + whisper.cpp on
-   the CPU), GPU load from amdgpu sysfs / NVML. Still to do: dmabuf import
-   into Vulkan (zero-copy; needs per-GPU modifier negotiation), whisper.cpp's
-   Vulkan build on Linux, Intel GPU load, window move / resize from VR, X11
-   XComposite capture for sessions without a portal. *OVR #1, the single
-   loudest OVRT ask.*
+   the CPU), GPU load from amdgpu sysfs / NVML. Window move / resize from VR
+   (X11 through EWMH; KDE Wayland through a KWin script; GNOME Wayland can't
+   and says so) and capture without a portal on X11 (XComposite + MIT-SHM
+   + XDamage, XTest mouse, open-windows list) are in too, untested on real
+   desktops so far. Still to do: dmabuf import into Vulkan (zero-copy;
+   needs per-GPU modifier negotiation), whisper.cpp's Vulkan build on
+   Linux, Intel GPU load. *OVR #1, the single loudest OVRT ask.*
 
 Testing: CI builds and runs the unit tests on Linux for every change;
 SteamVR itself needs a Linux PC (the owner's or a tester's) for each app

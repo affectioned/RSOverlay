@@ -16,13 +16,24 @@
 #[cfg(not(windows))]
 use anyhow::Result;
 
+pub mod desktop;
+pub mod ewmh;
 pub mod frames;
+pub mod kwin;
 pub mod portal;
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{available, busy, last_notice, pointer, report, request_share, restore_saved, shared, unshare, Cancelled, LinuxCapture, Shared};
+pub use linux::{available, busy, last_notice, pointer, portal_available, report, request_share, restore_saved, shared, shared_info, unshare, Cancelled, LinuxCapture, Shared};
+#[cfg(target_os = "linux")]
+mod kde;
+#[cfg(target_os = "linux")]
+pub mod wm;
+#[cfg(target_os = "linux")]
+pub mod x11;
+#[cfg(target_os = "linux")]
+mod x11cap;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 mod pw;
 

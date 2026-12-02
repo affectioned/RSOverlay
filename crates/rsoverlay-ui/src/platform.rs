@@ -62,7 +62,7 @@ pub fn capture_unavailable_card(ui: &mut egui::Ui, accent: egui::Color32) {
 
 /// Why capture is off on a Linux session without the portal.
 pub const CAPTURE_UNAVAILABLE: &str =
-    "Desktop and window capture isn't available here. It needs a desktop session with the XDG desktop portal (GNOME, KDE, ...) and PipeWire; the Steam Frame headset itself has no desktop to share.";
+    "Desktop and window capture isn't available here. It needs a desktop session with the XDG desktop portal (GNOME, KDE, ...) and PipeWire, or an X11 session; the Steam Frame headset itself has no desktop to share.";
 
 #[cfg(test)]
 mod tests {

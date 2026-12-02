@@ -76,7 +76,7 @@ impl WindowCapture {
 }
 
 pub mod window {
-    use anyhow::{bail, Result};
+    use anyhow::Result;
 
     pub use super::{enumerate_windows, find_window, WindowCapture, WindowInfo};
 
@@ -90,32 +90,103 @@ pub mod window {
         }
     }
 
+    // Linux: X11 windows and (KDE) portal shares go through `wm`; other
+    // platforms have nothing to move.
+    #[cfg(target_os = "linux")]
+    pub use crate::wm::{move_caveat, move_note};
+
     pub fn window_frame_rect(_hwnd: isize) -> Option<(i32, i32, u32, u32)> {
-        None
+        #[cfg(target_os = "linux")]
+        {
+            crate::wm::window_frame_rect(_hwnd)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
     }
-    pub fn focus_window(_hwnd: isize) {}
+    pub fn focus_window(_hwnd: isize) {
+        #[cfg(target_os = "linux")]
+        crate::wm::focus_window(_hwnd);
+    }
     pub fn resize_window(_hwnd: isize, _w: u32, _h: u32) -> Result<()> {
-        bail!(super::NOT_AVAILABLE)
+        #[cfg(target_os = "linux")]
+        {
+            crate::wm::resize_window(_hwnd, _w, _h)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            anyhow::bail!(super::NOT_AVAILABLE)
+        }
     }
     pub fn window_placement(_hwnd: isize) -> Option<(i32, i32, i32, i32, bool)> {
-        None
+        #[cfg(target_os = "linux")]
+        {
+            crate::wm::window_placement(_hwnd)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
     }
     pub fn set_window_placement(_hwnd: isize, _x: i32, _y: i32, _w: i32, _h: i32, _maximized: bool) -> Result<()> {
-        bail!(super::NOT_AVAILABLE)
+        #[cfg(target_os = "linux")]
+        {
+            crate::wm::set_window_placement(_hwnd, _x, _y, _w, _h, _maximized)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            anyhow::bail!(super::NOT_AVAILABLE)
+        }
     }
     pub fn restore_quietly(_hwnd: isize) -> bool {
-        false
+        #[cfg(target_os = "linux")]
+        {
+            crate::wm::restore_quietly(_hwnd)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
     }
     pub fn is_minimized(_hwnd: isize) -> bool {
-        false
+        #[cfg(target_os = "linux")]
+        {
+            crate::wm::is_minimized(_hwnd)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
     }
     pub fn cursor_pos() -> Option<(i32, i32)> {
-        None
+        #[cfg(target_os = "linux")]
+        {
+            crate::wm::cursor_pos()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
     }
     pub fn window_app(_hwnd: isize) -> Option<String> {
-        None
+        #[cfg(target_os = "linux")]
+        {
+            crate::wm::window_app(_hwnd)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
     }
     pub fn window_icon(_hwnd: isize) -> Option<(u32, u32, Vec<u8>)> {
-        None
+        #[cfg(target_os = "linux")]
+        {
+            crate::wm::window_icon(_hwnd)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
     }
 }

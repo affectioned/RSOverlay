@@ -130,7 +130,7 @@ impl GpuMirror {
                     egui::pos2(w as f32 / self.mirror.width as f32, h as f32 / self.mirror.height as f32),
                 );
                 // WGC captures the cursor itself (SetIsCursorCaptureEnabled).
-                MirrorHandle { id: self.tex_id, width: w, height: h, uv, cursor: None, resizable: true }
+                MirrorHandle { id: self.tex_id, width: w, height: h, uv, cursor: None, resizable: true, resize_note: None }
             }
         }
     }
@@ -309,7 +309,8 @@ pub fn sync_shares(picker: &mut rsoverlay_ui::views::SourcePicker) {
         use std::sync::atomic::{AtomicBool, Ordering};
         static WAS_BUSY: AtomicBool = AtomicBool::new(false);
         picker.share_available = rsoverlay_capture::available();
-        if std::mem::take(&mut picker.share_request) && picker.share_available {
+        picker.share_portal = rsoverlay_capture::portal_available();
+        if std::mem::take(&mut picker.share_request) && picker.share_portal {
             rsoverlay_capture::request_share(|_| {});
         }
         let busy = rsoverlay_capture::busy();
