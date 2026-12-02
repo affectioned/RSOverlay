@@ -10,6 +10,14 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Build only the Linux assets for a release that already exists (e.g. when
+  # its Linux jobs failed): runs this file from the branch you pick, builds
+  # the tag's code and uploads to that tag's release.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag, e.g. v0.2.0-beta.15"
+        required: true
 
 permissions:
   contents: write
@@ -27,6 +35,7 @@ env:
 jobs:
   github:
     name: GitHub release (Windows x64)
+    if: github.event_name == 'push'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -109,6 +118,8 @@ jobs:
     # a .sha256.
     name: Linux ${{ matrix.arch }} assets
     needs: github
+    # After the Windows job made the release, or on its own when dispatched.
+    if: always() && (needs.github.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.github.result == 'skipped'))
     strategy:
       fail-fast: false
       matrix:
@@ -126,7 +137,8 @@ jobs:
     env:
       # The workflow-wide Windows settings don't apply here.
       CARGO_TARGET_DIR: target
-      LIBCLANG_PATH: ""
+      # The release tag (pushed, or picked when dispatched).
+      TAG: ${{ inputs.tag || github.ref_name }}
       # OpenVR's client library for x86_64, bundled in the tarball:
       # SteamVR's runtime folder doesn't reliably carry it. Pinned to the
       # SDK tag and checked. (SteamVR on ARM ships its own in
@@ -135,6 +147,8 @@ jobs:
       OPENVR_SO_SHA256: d3697118056241ee008b5b632fe3e27ac9d712f5a7c73feb3cb877b09b07baa3
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -149,20 +163,26 @@ jobs:
             libvulkan-dev glslc
 
       - name: Test
-        run: cargo test --workspace --locked
+        run: |
+          unset LIBCLANG_PATH
+          cargo test --workspace --locked
 
       - name: Build
         run: |
-          export RSO_VERSION="${GITHUB_REF_NAME#v}"
-          export RSO_COMMIT="${GITHUB_SHA::7}"
-          if [ -f "docs/releases/${GITHUB_REF_NAME}.md" ]; then
-            export RSO_NOTES="$(cat "docs/releases/${GITHUB_REF_NAME}.md")"
+          # The workflow-wide LIBCLANG_PATH is a Windows folder; bindgen
+          # (whisper.cpp, PipeWire) must find the system libclang here. An
+          # empty value still counts as set and finds nothing: unset it.
+          unset LIBCLANG_PATH
+          export RSO_VERSION="${TAG#v}"
+          export RSO_COMMIT="$(git rev-parse --short=7 HEAD)"
+          if [ -f "docs/releases/${TAG}.md" ]; then
+            export RSO_NOTES="$(cat "docs/releases/${TAG}.md")"
           fi
           cargo build --release --locked -p rsoverlay-app --features ${{ matrix.features }}
 
       - name: Package
         run: |
-          name="RSOverlay-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
+          name="RSOverlay-${TAG}-linux-${{ matrix.arch }}"
           mkdir -p "stage/$name" dist
           cp target/release/rsoverlay README.md LICENSE-MIT LICENSE-APACHE "stage/$name/"
           chmod +x "stage/$name/rsoverlay"
@@ -185,8 +205,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          name="RSOverlay-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
-          gh release upload "$GITHUB_REF_NAME" \
+          name="RSOverlay-${TAG}-linux-${{ matrix.arch }}"
+          gh release upload "$TAG" \
             "dist/$name.tar.gz" "dist/$name.tar.gz.sha256" \
             "dist/$name" "dist/$name.sha256" --clobber
 
@@ -197,7 +217,7 @@ jobs:
     # Uploads go to a beta branch only; going live stays a manual click
     # in Steamworks.
     name: Steam upload (beta branch)
-    if: vars.STEAM_ENABLED == 'true'
+    if: github.event_name == 'push' && vars.STEAM_ENABLED == 'true'
     needs: github
     runs-on: windows-latest
     steps:
