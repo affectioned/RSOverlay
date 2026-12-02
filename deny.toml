@@ -35,6 +35,8 @@ allow = [
     "MPL-2.0",
     "Unicode-3.0",
     "BSL-1.0",
+    # webpki-roots: the Mozilla CA list the Linux updater trusts (data licence).
+    "CDLA-Permissive-2.0",
 ]
 exceptions = [
     # egui's bundled fonts: Ubuntu-Light (Ubuntu Font Licence) and

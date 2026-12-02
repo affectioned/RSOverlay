@@ -47,6 +47,42 @@ pub const NOTES: Option<&str> = option_env!("RSO_NOTES");
 /// redirects; the releases it returns live under rsvr-apps.
 pub const OWNERS: [&str; 2] = ["affectioned", "rsvr-apps"];
 
+/// The systems a release has a build for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Os {
+    Windows,
+    Linux,
+}
+
+/// ELF `e_machine` of this build's CPU (x86-64 / aarch64).
+const ELF_MACHINE: u8 = if cfg!(target_arch = "aarch64") { 0xB7 } else { 0x3E };
+
+/// What this build runs on (and so which release asset it updates from).
+pub const THIS_OS: Os = if cfg!(windows) { Os::Windows } else { Os::Linux };
+
+impl Os {
+    /// Suffix of the bare program's asset name.
+    pub fn program_suffix(self) -> &'static str {
+        match self {
+            Os::Windows => "-windows-x64.exe",
+            // ARM Linux (the Steam Frame) has its own build.
+            Os::Linux if cfg!(target_arch = "aarch64") => "-linux-arm64",
+            Os::Linux => "-linux-x64",
+        }
+    }
+
+    /// Does `bytes` look like a program of this OS (PE / ELF header)?
+    pub fn is_program(self, bytes: &[u8]) -> bool {
+        match self {
+            Os::Windows => bytes.starts_with(b"MZ"),
+            // ELF, built for this CPU: e_machine (byte 18) is 0xB7 for
+            // aarch64, 0x3E for x86-64. Swapping in the other one would
+            // leave a program that can't start.
+            Os::Linux => bytes.starts_with(b"\x7fELF") && bytes.get(18) == Some(&ELF_MACHINE),
+        }
+    }
+}
+
 fn repo_name() -> &'static str {
     REPO.rsplit('/').next().unwrap_or(REPO)
 }
@@ -162,6 +198,11 @@ impl Ord for Version {
 /// above `current`. Drafts are skipped; pre-releases only when
 /// `prereleases` is on. Links that fail [`is_release_page`] are rejected.
 pub fn newest_from_json(json: &str, current: &str, prereleases: bool) -> Option<Release> {
+    newest_for(THIS_OS, json, current, prereleases)
+}
+
+/// [`newest_from_json`] for the build of any OS.
+pub fn newest_for(os: Os, json: &str, current: &str, prereleases: bool) -> Option<Release> {
     #[derive(serde::Deserialize)]
     struct Asset {
         name: String,
@@ -195,7 +236,8 @@ pub fn newest_from_json(json: &str, current: &str, prereleases: bool) -> Option<
                     .find(|a| a.name.ends_with(suffix) && is_download(&a.browser_download_url))
                     .map(|a| a.browser_download_url.clone())
             };
-            let (exe_url, sha_url) = (asset("-windows-x64.exe"), asset("-windows-x64.exe.sha256"));
+            let suffix = os.program_suffix();
+            let (exe_url, sha_url) = (asset(suffix), asset(&format!("{suffix}.sha256")));
             let both = exe_url.is_some() && sha_url.is_some();
             Release {
                 notes: r.body.unwrap_or_default(),
@@ -243,7 +285,11 @@ pub fn download_via(r: &Release, get: &mut Transport<'_>, progress: &mut dyn FnM
     let bytes = get(exe_url, MAX_EXE, progress)?;
     let got = sha256(&bytes)?;
     anyhow::ensure!(got == want, "download is damaged (checksum mismatch)");
-    anyhow::ensure!(bytes.starts_with(b"MZ"), "download isn't a Windows program");
+    anyhow::ensure!(
+        THIS_OS.is_program(&bytes),
+        "download isn't a {} program for this computer",
+        if cfg!(windows) { "Windows" } else { "Linux" }
+    );
     Ok(bytes)
 }
 
@@ -259,12 +305,55 @@ fn parse_sha256(text: &str) -> Option<[u8; 32]> {
 
 /// Swap the running exe for `bytes`: the current one is renamed to
 /// `rsoverlay.old.exe` (Windows allows renaming a running exe) and the new
-/// one written in its place. On any failure the original is put back.
+/// the new one written in its place. On any failure the original is put back.
+/// Linux: the new program is written next to it, made executable and
+/// renamed over the running one (Linux lets a running program's file be
+/// replaced; the old copy lives on until it exits).
 pub fn install(bytes: &[u8]) -> anyhow::Result<()> {
-    install_at(&std::env::current_exe()?, bytes)
+    install_at(&strip_deleted(std::env::current_exe()?), bytes)
+}
+
+/// `/proc/self/exe` reads "<path> (deleted)" after the file was replaced
+/// by an update; the path itself is what a second update must replace.
+pub fn strip_deleted(p: std::path::PathBuf) -> std::path::PathBuf {
+    match p.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(clean) => std::path::PathBuf::from(clean),
+        None => p,
+    }
+}
+
+/// Where the new program is written before it replaces the running one:
+/// next to it (a rename needs the same filesystem).
+#[cfg(not(windows))]
+fn staging_path(exe: &std::path::Path) -> std::path::PathBuf {
+    let mut name = exe.file_name().unwrap_or_default().to_os_string();
+    name.push(".new");
+    exe.with_file_name(name)
+}
+
+#[cfg(not(windows))]
+pub fn install_at(exe: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = staging_path(exe);
+    let write = || -> std::io::Result<()> {
+        std::fs::write(&tmp, bytes)?;
+        // Keep the old file's mode, and always executable by the owner.
+        let mode = std::fs::metadata(exe).map(|m| m.permissions().mode()).unwrap_or(0o755);
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode | 0o700))
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_file(&tmp);
+        anyhow::bail!("can't write next to {}: {e}", exe.display());
+    }
+    if let Err(e) = std::fs::rename(&tmp, exe) {
+        let _ = std::fs::remove_file(&tmp);
+        anyhow::bail!("can't install the new version: {e}");
+    }
+    Ok(())
 }
 
 /// [`install`] for any exe path (tests use a throwaway copy).
+#[cfg(windows)]
 pub fn install_at(exe: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
     let exe = exe.to_path_buf();
     let old = exe.with_extension("old.exe");
@@ -292,15 +381,20 @@ pub fn cleanup_after_update() {
 
 /// [`cleanup_after_update`] for any exe path.
 pub fn cleanup_at(exe: &std::path::Path) {
-    let _ = std::fs::remove_file(exe.with_extension("old.exe"));
-    let _ = std::fs::remove_file(exe.with_extension("new.exe"));
+    #[cfg(windows)]
+    {
+        let _ = std::fs::remove_file(exe.with_extension("old.exe"));
+        let _ = std::fs::remove_file(exe.with_extension("new.exe"));
+    }
+    #[cfg(not(windows))]
+    let _ = std::fs::remove_file(staging_path(exe));
 }
 
 /// Start the (new) exe with this process's arguments plus
 /// `--after-update <pid>`, so it waits for us to exit before starting
 /// (two copies would fight over the SteamVR overlay keys).
 pub fn spawn_updated() -> anyhow::Result<()> {
-    let exe = std::env::current_exe()?;
+    let exe = strip_deleted(std::env::current_exe()?);
     std::process::Command::new(exe).args(restart_args(std::env::args().skip(1), std::process::id())).spawn()?;
     Ok(())
 }
@@ -337,7 +431,14 @@ pub fn wait_for_previous(pid: u32) {
         }
     }
     #[cfg(not(windows))]
-    let _ = pid;
+    {
+        // No pidfd without libc: /proc/<pid> exists until the process is gone.
+        let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while proc.exists() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
 }
 
 /// GET a full https:// URL (only this repo's release downloads).
@@ -380,8 +481,9 @@ fn sha256(data: &[u8]) -> anyhow::Result<[u8; 32]> {
 }
 
 #[cfg(not(windows))]
-fn sha256(_data: &[u8]) -> anyhow::Result<[u8; 32]> {
-    anyhow::bail!("updates are Windows-only")
+fn sha256(data: &[u8]) -> anyhow::Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    Ok(Sha256::digest(data).into())
 }
 
 /// Open a release page in the default browser. Refuses anything that
@@ -416,9 +518,31 @@ fn open_url(url: &str) -> bool {
     r.0 > 32
 }
 
+/// Linux: `xdg-open` (the desktop's default browser / file manager).
+/// Gamescope has none of those; then this only logs.
 #[cfg(not(windows))]
-fn open_url(_url: &str) -> bool {
-    false
+fn open_url(url: &str) -> bool {
+    let url = url.to_string();
+    let _ = std::thread::Builder::new().name("rso-open".into()).spawn(move || {
+        // SteamVR starts overlay apps with its own runtime libraries on
+        // LD_LIBRARY_PATH, which can break the browser we start.
+        let r = std::process::Command::new("xdg-open")
+            .arg(&url)
+            .env_remove("LD_LIBRARY_PATH")
+            .env_remove("LD_PRELOAD")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        match r {
+            // Reaped here so no zombie is left behind.
+            Ok(mut child) => {
+                let _ = child.wait();
+            }
+            Err(e) => tracing::warn!("couldn't open {url} (is xdg-open installed?): {e}"),
+        }
+    });
+    true
 }
 
 /// Largest API response accepted (the release list is a few tens of KB).
@@ -504,9 +628,44 @@ fn http_get(host: &str, path: &str, max: usize, progress: &mut dyn FnMut(u64, Op
     }
 }
 
+/// Linux: ureq over rustls with the bundled Mozilla roots. HTTPS only,
+/// redirects followed (to GitHub's download CDN), 5 s to connect, 15 s
+/// without data, 5 minutes in all.
 #[cfg(not(windows))]
-fn http_get(_host: &str, _path: &str, _max: usize, _progress: &mut dyn FnMut(u64, Option<u64>)) -> anyhow::Result<Vec<u8>> {
-    anyhow::bail!("updates are Windows-only")
+fn http_get(host: &str, path: &str, max: usize, progress: &mut dyn FnMut(u64, Option<u64>)) -> anyhow::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::time::Duration;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .user_agent("RSOverlay")
+        .https_only(true)
+        .max_redirects(5)
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_per_read(Some(Duration::from_secs(15)))
+        .timeout_global(Some(Duration::from_secs(300)))
+        .build()
+        .into();
+    let mut resp = agent
+        .get(format!("https://{host}{path}"))
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .call()
+        .map_err(|e| anyhow::anyhow!("{host}: {e}"))?;
+    anyhow::ensure!(resp.status().as_u16() == 200, "{host} answered HTTP {}", resp.status().as_u16());
+    let total = resp.body().content_length();
+    let mut reader = resp.body_mut().as_reader();
+    let mut body = Vec::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    progress(0, total);
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&buf[..n]);
+        anyhow::ensure!(body.len() <= max, "response too large");
+        progress(body.len() as u64, total);
+    }
+    Ok(body)
 }
 
 #[cfg(test)]
@@ -550,15 +709,62 @@ mod tests {
             "assets":[
               {"name":"RSOverlay-v8.0.0-windows-x64.exe","browser_download_url":"https://evil.example/x.exe"},
               {"name":"RSOverlay-v8.0.0-windows-x64.exe.sha256","browser_download_url":"https://github.com/rsvr-apps/RSOverlay/releases/download/v8.0.0/x.sha256"}]}]"##;
-        let r = newest_from_json(list, "1.0.0", false).unwrap();
+        let r = newest_for(Os::Windows, list, "1.0.0", false).unwrap();
         assert_eq!(r.tag, "v9.0.0");
         assert!(r.notes.contains("thing"));
         assert!(r.exe_url.is_some() && r.sha_url.is_some());
         // An off-site exe means no in-app install at all for that release.
         let l8 = list.replace("v9.0.0", "v7.0.0");
-        let r8 = newest_from_json(&l8, "1.0.0", false).unwrap();
+        let r8 = newest_for(Os::Windows, &l8, "1.0.0", false).unwrap();
         assert_eq!(r8.tag, "v8.0.0");
         assert!(r8.exe_url.is_none() && r8.sha_url.is_none());
+    }
+
+    #[test]
+    fn each_os_updates_from_its_own_asset() {
+        let dl = "https://github.com/rsvr-apps/RSOverlay/releases/download/v9.0.0";
+        let asset = |n: &str| format!(r#"{{"name":"{n}","browser_download_url":"{dl}/{n}"}}"#);
+        let names = ["RSOverlay-v9.0.0-windows-x64.exe", "RSOverlay-v9.0.0-linux-x64", "RSOverlay-v9.0.0-linux-arm64"];
+        let mut assets: Vec<String> = names.iter().map(|n| asset(n)).collect();
+        assets.extend(names.iter().map(|n| asset(&format!("{n}.sha256"))));
+        let list = format!(
+            r#"[{{"tag_name":"v9.0.0","html_url":"https://github.com/rsvr-apps/RSOverlay/releases/tag/v9.0.0","assets":[{}]}}]"#,
+            assets.join(",")
+        );
+        let w = newest_for(Os::Windows, &list, "1.0.0", false).unwrap();
+        assert!(w.exe_url.unwrap().ends_with("-windows-x64.exe"));
+        let l = newest_for(Os::Linux, &list, "1.0.0", false).unwrap();
+        let want = if cfg!(target_arch = "aarch64") { "-linux-arm64" } else { "-linux-x64" };
+        assert!(l.exe_url.as_deref().unwrap().ends_with(want));
+        assert!(l.sha_url.unwrap().ends_with(&format!("{want}.sha256")));
+        // A release with only the Windows build has no Linux download.
+        let only_win = list.replace("-linux-x64", "-other").replace("-linux-arm64", "-other2");
+        let none = newest_for(Os::Linux, &only_win, "1.0.0", false).unwrap();
+        assert!(none.exe_url.is_none() && none.sha_url.is_none());
+    }
+
+    #[test]
+    fn programs_are_told_apart_by_their_header() {
+        assert!(Os::Windows.is_program(b"MZ\x90\0"));
+        assert!(!Os::Windows.is_program(b"\x7fELF\x02"));
+        let elf = |machine: u8| {
+            let mut h = b"\x7fELF\x02\x01".to_vec();
+            h.resize(20, 0);
+            h[18] = machine;
+            h
+        };
+        assert!(Os::Linux.is_program(&elf(ELF_MACHINE)));
+        let other = if ELF_MACHINE == 0xB7 { 0x3E } else { 0xB7 };
+        assert!(!Os::Linux.is_program(&elf(other)), "an ELF for the other CPU");
+        assert!(!Os::Linux.is_program(b"MZ\x90\0"));
+        assert!(!Os::Linux.is_program(b"<html>"));
+    }
+
+    #[test]
+    fn a_replaced_exe_path_is_cleaned() {
+        use std::path::PathBuf;
+        assert_eq!(strip_deleted(PathBuf::from("/opt/rso/rsoverlay (deleted)")), PathBuf::from("/opt/rso/rsoverlay"));
+        assert_eq!(strip_deleted(PathBuf::from("/opt/rso/rsoverlay")), PathBuf::from("/opt/rso/rsoverlay"));
     }
 
     #[test]

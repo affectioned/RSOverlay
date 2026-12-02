@@ -4,8 +4,9 @@
 //! the icons from the user's SteamVR install at runtime, the same files
 //! SteamVR shows for each device.
 //!
-//! - The install: `%LOCALAPPDATA%\openvr\openvrpaths.vrpath` lists the
-//!   runtime folder and any external driver folders.
+//! - The install: `openvrpaths.vrpath` (`%LOCALAPPDATA%\openvr` on
+//!   Windows, `~/.config/openvr` on Linux) lists the runtime folder and any
+//!   external driver folders.
 //! - A device's icon (OpenVR `Prop_NamedIconPathDeviceReady_String`) looks
 //!   like `{indexcontroller}/icons/left_controller_status_ready.png`:
 //!   `{driver}` is that driver's `resources` folder. A path without braces
@@ -28,9 +29,7 @@ pub struct SteamVrDirs {
 impl SteamVrDirs {
     /// Read the OpenVR path registry. `None` when SteamVR isn't installed.
     pub fn locate() -> Option<Self> {
-        let base = std::env::var_os("LOCALAPPDATA")?;
-        let text = std::fs::read_to_string(Path::new(&base).join("openvr").join("openvrpaths.vrpath")).ok()?;
-        Self::parse(&text)
+        vrpath_candidates().into_iter().find_map(|f| Self::parse(&std::fs::read_to_string(f).ok()?))
     }
 
     /// Parse `openvrpaths.vrpath` (JSON). Pure, tested.
@@ -93,6 +92,19 @@ impl SteamVrDirs {
         };
         self.resolve_icon(&format!("{{{driver}}}/{file}"), driver)
     }
+}
+
+/// Where OpenVR keeps `openvrpaths.vrpath`: `%LOCALAPPDATA%\openvr`
+/// (Windows), `$XDG_CONFIG_HOME/openvr` or `~/.config/openvr`, then the
+/// older `~/.openvr` (Linux).
+fn vrpath_candidates() -> Vec<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dirs = if cfg!(windows) {
+        vec![env("LOCALAPPDATA").map(|b| b.join("openvr"))]
+    } else {
+        vec![env("XDG_CONFIG_HOME").map(|b| b.join("openvr")), env("HOME").map(|h| h.join(".config").join("openvr")), env("HOME").map(|h| h.join(".openvr"))]
+    };
+    dirs.into_iter().flatten().map(|d| d.join("openvrpaths.vrpath")).collect()
 }
 
 /// `{driver}/rest` → (driver, rest); `rest` alone → (resource_root, rest).

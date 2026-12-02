@@ -272,6 +272,18 @@ pub fn set_voice_device(label: &str) {
     }
 }
 
+/// Where per-user app data lives: `%APPDATA%` on Windows,
+/// `$XDG_CONFIG_HOME` or `~/.config` elsewhere (empty values count as
+/// unset, as the XDG spec says); the working folder as the last resort.
+pub fn app_data_base(windows: bool, appdata: Option<std::ffi::OsString>, xdg_config: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> std::path::PathBuf {
+    use std::path::PathBuf;
+    let set = |v: Option<std::ffi::OsString>| v.filter(|v| !v.is_empty()).map(PathBuf::from);
+    if windows {
+        return set(appdata).unwrap_or_else(|| PathBuf::from("."));
+    }
+    set(xdg_config).or_else(|| set(home).map(|h| h.join(".config"))).unwrap_or_else(|| PathBuf::from("."))
+}
+
 /// Folder holding downloaded speech models, next to config.toml.
 pub fn models_dir() -> std::path::PathBuf {
     Config::default_path().with_file_name("models")
@@ -775,10 +787,14 @@ impl Config {
     }
 
     pub fn default_path() -> PathBuf {
-        let base = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        base.join("RSOverlay").join("config.toml")
+        app_data_base(
+            cfg!(windows),
+            std::env::var_os("APPDATA"),
+            std::env::var_os("XDG_CONFIG_HOME"),
+            std::env::var_os("HOME"),
+        )
+        .join("RSOverlay")
+        .join("config.toml")
     }
 
     /// Serialize to TOML and write atomically (write to `.tmp`, then
@@ -802,6 +818,19 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_data_base_follows_the_platform() {
+        use std::ffi::OsString;
+        use std::path::PathBuf;
+        let s = |v: &str| Some(OsString::from(v));
+        assert_eq!(app_data_base(true, s("C:/Users/a/AppData/Roaming"), s("/x"), s("/h")), PathBuf::from("C:/Users/a/AppData/Roaming"));
+        assert_eq!(app_data_base(true, None, s("/x"), s("/h")), PathBuf::from("."));
+        // Linux: XDG_CONFIG_HOME first, then ~/.config, empty counts as unset.
+        assert_eq!(app_data_base(false, s("ignored"), s("/xdg"), s("/home/deck")), PathBuf::from("/xdg"));
+        assert_eq!(app_data_base(false, None, s(""), s("/home/deck")), PathBuf::from("/home/deck/.config"));
+        assert_eq!(app_data_base(false, None, None, s("")), PathBuf::from("."));
+    }
 
     #[test]
     fn macros_roundtrip_as_array_of_tables() {

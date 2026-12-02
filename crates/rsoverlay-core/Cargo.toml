@@ -18,3 +18,10 @@ glam.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_System_Registry"] }
+
+[target.'cfg(not(windows))'.dependencies]
+# The updater on Linux: HTTPS to GitHub (rustls + the bundled Mozilla roots,
+# nothing from the system TLS stack) and a pure-Rust SHA-256. Windows uses
+# WinHTTP and CNG instead, and builds none of this.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+sha2 = "0.10"
