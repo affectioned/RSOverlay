@@ -1214,6 +1214,12 @@ mod imp {
         ghost.render_static(&gpu, &overlay, rsoverlay_ui::shell::paint_dock_ghost);
         let _ = overlay.set_sort_order(ghost.handle, 99);
         let mut ghost_tint = [f32::NAN; 4];
+        // The resize handle: a small overlay floating outside the window's
+        // edge or corner while the laser is in the ring around it.
+        let mut grip = VrPanel::new(&overlay, &gpu, "rsoverlay.edgegrip", "RSOverlay Resize Handle", (256, 256), 1.0, EDGE_HANDLE_SIZE_M, 0.0)?;
+        grip.render_static(&gpu, &overlay, rsoverlay_ui::shell::paint_resize_handle);
+        let _ = overlay.set_sort_order(grip.handle, 99);
+        let mut grip_tint = [f32::NAN; 4];
         // (pose, size m, started) of a dock / unlink flash.
         let mut dock_flash: Option<(Affine3A, (f32, f32), f64)> = None;
         let mut snap_was = false;
@@ -1827,9 +1833,10 @@ mod imp {
                     }
                     continue;
                 }
-                // Otherwise: is the laser on a handle? (Our own ray-vs-quad
-                // at the panel's current pose: the rim is inside the quad
-                // even where the capture's letterbox lets lasers through.)
+                // Otherwise: is the laser on a handle? (Our own ray-vs-plane
+                // at the panel's current pose; the handle ring lies just
+                // outside the quad, so nothing on the window itself, its
+                // toolbar and X included, is ever a handle.)
                 let mut found: Option<(usize, EdgeHandle, (f32, f32), f32)> = None;
                 if grab.as_ref().is_none_or(|g| g.hand != c.hand) {
                     for (k, w) in wins.iter().enumerate() {
@@ -1837,14 +1844,15 @@ mod imp {
                             continue;
                         }
                         let (sw, sh) = w.size_m();
-                        let quad = SimOverlay { pose: win_world(w, hmd.as_ref(), &controllers), width: sw, aspect: sh / sw.max(1e-3) };
-                        let Some((uv, d)) = quad.intersect(origin, dir) else { continue };
-                        // Something nearer on the beam (another window in
-                        // front) keeps the laser.
-                        if hand_hit[s].is_some_and(|(i, hd)| i != k + WIN0 && hd < d - 0.01) || found.is_some_and(|f| f.3 <= d) {
+                        let pose = win_world(w, hmd.as_ref(), &controllers);
+                        let Some(local) = ray_panel_local(&pose, origin, dir) else { continue };
+                        let d = (pose.translation - origin).dot(pose.matrix3.z_axis).abs() / dir.dot(pose.matrix3.z_axis).abs().max(1e-6);
+                        // Something on the beam at or before this plane
+                        // (a neighbouring window, a panel in front) keeps
+                        // the laser.
+                        if hand_hit[s].is_some_and(|(i, hd)| i != k + WIN0 && hd < d + 0.01) || found.is_some_and(|f| f.3 <= d) {
                             continue;
                         }
-                        let local = ((uv[0] - 0.5) * sw, (uv[1] - 0.5) * sh);
                         if let Some(h) = edge_handle_at(local, (sw, sh)) {
                             found = Some((k, h, local, d));
                         }
@@ -1895,6 +1903,38 @@ mod imp {
                             }
                         }
                     }
+                }
+            }
+            // The handle overlay: outside the hovered / dragged window's
+            // edge or corner, turned along the resize, white; accent while
+            // held. Hidden when no hand is on a handle.
+            {
+                let shown = edge_ui.iter().enumerate().find_map(|(k, e)| e.map(|(h, pressed)| (k, h, pressed)));
+                match shown {
+                    Some((k, h, pressed)) => {
+                        let w = &wins[k];
+                        let pose = win_world(w, hmd.as_ref(), &controllers);
+                        let (x, y) = edge_handle_draw_point(h, w.size_m());
+                        let turn = Affine3A::from_rotation_z(edge_handle_angle(h));
+                        let at = Affine3A { translation: pose.transform_point3a(Vec3A::new(x, y, 0.004)), ..pose * turn };
+                        let _ = overlay.set_transform_absolute(grip.handle, &from_affine(&at));
+                        let a = dev_view.effective_accent();
+                        let t = if pressed {
+                            [a.r() as f32 / 255.0, a.g() as f32 / 255.0, a.b() as f32 / 255.0, 1.0]
+                        } else {
+                            [1.0; 4]
+                        };
+                        if t.iter().zip(grip_tint).any(|(x, y)| (x - y).abs() > 0.01 || y.is_nan()) {
+                            let _ = overlay.set_color(grip.handle, [t[0], t[1], t[2]]);
+                            let _ = overlay.set_alpha(grip.handle, t[3]);
+                            grip_tint = t;
+                        }
+                        if !grip.visible {
+                            grip.resubmit(&overlay);
+                        }
+                        grip.set_visible(&overlay, true);
+                    }
+                    None => grip.set_visible(&overlay, false),
                 }
             }
             // ── SteamVR's laser: our ray only starts it (first reach of a
@@ -3091,7 +3131,6 @@ mod imp {
                     continue;
                 }
                 let accent = dev_view.effective_accent();
-                let (edge_handle, width_m) = (edge_ui.get(k).copied().flatten(), w.panel.width_m);
                 let mut act = window_panel::WindowPanelAction::default();
                 if let Some((tabs, active)) = w.widgets.clone() {
                     // Widget group: tabs + live card + dock bar.
@@ -3103,9 +3142,6 @@ mod imp {
                         wa = dev_view.widget_ui(ctx, &tabs, active, attach, linked, pinned, inj);
                         if let Some((_, h)) = hud.filter(|(i, _)| *i == k + WIN0) {
                             rsoverlay_ui::shell::paint_grab_hud(ctx, h, accent);
-                        }
-                        if let Some((h, pressed)) = edge_handle {
-                            rsoverlay_ui::shell::paint_resize_handle(ctx, h.hx, h.hy, pressed, width_m, accent);
                         }
                     });
                     if let Some(i) = wa.select {
@@ -3142,9 +3178,6 @@ mod imp {
                         act = window_panel::show(ctx, &title, Some(handle_m), attach, blocked, icon, linked, opacity, pinned, show_toolbar, smooth, Some(tilt_on), Some(snap_on), accent);
                         if let Some((_, h)) = hud.filter(|(i, _)| *i == k + WIN0) {
                             rsoverlay_ui::shell::paint_grab_hud(ctx, h, accent);
-                        }
-                        if let Some((h, pressed)) = edge_handle {
-                            rsoverlay_ui::shell::paint_resize_handle(ctx, h.hx, h.hy, pressed, width_m, accent);
                         }
                     });
                     if let Some(r) = act.image_rect {
@@ -3841,6 +3874,7 @@ mod imp {
             c.destroy(&overlay);
         }
         ghost.destroy(&overlay);
+        grip.destroy(&overlay);
         for b in &beams {
             b.destroy(&overlay);
         }

@@ -863,47 +863,68 @@ pub(crate) fn readable_width(src_px: u32, content_frac: f32, dist_m: f32, px_per
     (content_w / content_frac.clamp(0.2, 1.0), want > READ_MAX_ANGLE)
 }
 
-/// A resize handle on a panel's rim: which edge or corner, as the
+/// A resize handle around a panel: which edge or corner, as the
 /// direction from the centre (x right, y up): (1, 1) top-right corner,
-/// (-1, 0) left edge, (0, 1) top edge. There is no bottom-edge handle:
-/// a window's toolbar lives there.
+/// (-1, 0) left edge, (0, 1) top edge, (0, -1) bottom edge. The handle
+/// lives in a ring OUTSIDE the panel quad: every point on the panel
+/// (toolbar and its buttons included) belongs to the panel, never to a
+/// handle.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EdgeHandle {
     pub hx: i8,
     pub hy: i8,
 }
 
-/// How far in from the rim the handle catches the laser, metres.
-pub(crate) const EDGE_BAND_M: f32 = 0.02;
-/// Corner square of the top corners; the bottom ones use 1.25 x the band
-/// so the toolbar's icon and close button stay clickable.
-pub(crate) const EDGE_CORNER_M: f32 = 0.04;
+/// How far outside the panel's edge the handle catches the laser, metres.
+pub(crate) const EDGE_RING_M: f32 = 0.05;
+/// How far along an edge (towards its middle, still outside the panel)
+/// a corner handle reaches, metres.
+pub(crate) const EDGE_CORNER_M: f32 = 0.05;
+/// Distance of the drawn handle's centre from the panel's edge or corner
+/// (per axis), metres: the middle of the ring.
+pub(crate) const EDGE_HANDLE_OFFSET_M: f32 = 0.028;
+/// Width of the drawn handle overlay, metres.
+pub(crate) const EDGE_HANDLE_SIZE_M: f32 = 0.06;
 
 /// Handle under a laser point `local` (metres from the panel centre, y
-/// up) on a panel `size` (w, h) metres, if any. Zones follow the rim, so
-/// the handle sticks to the edge however the panel is moved or resized.
+/// up, may be outside the quad) on a panel `size` (w, h) metres, if any.
+/// Inside the quad: never. Outside, within [`EDGE_RING_M`] of it: the
+/// corner handle where both axes are outside (or the point is within
+/// [`EDGE_CORNER_M`] of the corner along the edge), else the edge handle.
 pub(crate) fn edge_handle_at(local: (f32, f32), size: (f32, f32)) -> Option<EdgeHandle> {
     let (hw, hh) = (size.0 / 2.0, size.1 / 2.0);
-    let (dx, dy) = (hw - local.0.abs(), hh - local.1.abs());
-    if dx < 0.0 || dy < 0.0 {
+    // Distance outside the quad on each axis (negative: inside that span).
+    let (ox, oy) = (local.0.abs() - hw, local.1.abs() - hh);
+    if (ox <= 0.0 && oy <= 0.0) || ox > EDGE_RING_M || oy > EDGE_RING_M {
         return None;
     }
-    let small = size.0.min(size.1);
-    let band = EDGE_BAND_M.min(0.2 * small);
     let (sx, sy) = (if local.0 < 0.0 { -1 } else { 1 }, if local.1 < 0.0 { -1 } else { 1 });
-    let corner = if sy < 0 { band * 1.25 } else { EDGE_CORNER_M.min(0.3 * small) };
-    if dx <= corner && dy <= corner {
+    let small = size.0.min(size.1);
+    let reach = EDGE_CORNER_M.min(0.3 * small);
+    if (ox > 0.0 && oy > -reach) || (oy > 0.0 && ox > -reach) {
         Some(EdgeHandle { hx: sx, hy: sy })
-    } else if dx <= band {
+    } else if ox > 0.0 {
         Some(EdgeHandle { hx: sx, hy: 0 })
-    } else if dy <= band && sy > 0 {
-        Some(EdgeHandle { hx: 0, hy: 1 })
     } else {
-        None
+        Some(EdgeHandle { hx: 0, hy: sy })
     }
 }
 
-/// The handle's anchor point on the rim, panel-local metres.
+/// Where the handle is drawn, panel-local metres: outside the edge or
+/// corner, in the middle of the ring.
+pub(crate) fn edge_handle_draw_point(h: EdgeHandle, size: (f32, f32)) -> (f32, f32) {
+    let (rx, ry) = edge_handle_point(h, size);
+    (rx + f32::from(h.hx) * EDGE_HANDLE_OFFSET_M, ry + f32::from(h.hy) * EDGE_HANDLE_OFFSET_M)
+}
+
+/// The drawn handle's turn about the panel's normal, radians: its arrow
+/// points along the resize direction.
+pub(crate) fn edge_handle_angle(h: EdgeHandle) -> f32 {
+    f32::from(h.hy).atan2(f32::from(h.hx))
+}
+
+/// The handle's anchor point on the panel's edge or corner, panel-local
+/// metres (the resize scales about the opposite one).
 pub(crate) fn edge_handle_point(h: EdgeHandle, size: (f32, f32)) -> (f32, f32) {
     (f32::from(h.hx) * size.0 / 2.0, f32::from(h.hy) * size.1 / 2.0)
 }
@@ -1026,24 +1047,72 @@ mod sim {
     }
 
     #[test]
-    fn edge_handles_sit_on_the_rim() {
+    fn edge_handles_live_outside_the_panel() {
         let size = (0.9, 0.5625);
         let (hw, hh) = (0.45, 0.28125);
-        // Top-right corner, inside the corner square.
-        assert_eq!(edge_handle_at((hw - 0.01, hh - 0.01), size), Some(EdgeHandle { hx: 1, hy: 1 }));
-        // Bottom-right: the smaller toolbar-safe square.
-        assert_eq!(edge_handle_at((hw - 0.01, -hh + 0.01), size), Some(EdgeHandle { hx: 1, hy: -1 }));
+        let out = 0.02; // inside the ring
+        // Corners, outside both axes.
+        assert_eq!(edge_handle_at((hw + out, hh + out), size), Some(EdgeHandle { hx: 1, hy: 1 }));
+        assert_eq!(edge_handle_at((hw + out, -hh - out), size), Some(EdgeHandle { hx: 1, hy: -1 }));
+        assert_eq!(edge_handle_at((-hw - out, hh + out), size), Some(EdgeHandle { hx: -1, hy: 1 }));
+        assert_eq!(edge_handle_at((-hw - out, -hh - out), size), Some(EdgeHandle { hx: -1, hy: -1 }));
+        // Edges away from the corners, all four sides.
+        assert_eq!(edge_handle_at((hw + out, 0.0), size), Some(EdgeHandle { hx: 1, hy: 0 }));
+        assert_eq!(edge_handle_at((-hw - out, 0.1), size), Some(EdgeHandle { hx: -1, hy: 0 }));
+        assert_eq!(edge_handle_at((0.1, hh + out), size), Some(EdgeHandle { hx: 0, hy: 1 }));
+        assert_eq!(edge_handle_at((0.0, -hh - out), size), Some(EdgeHandle { hx: 0, hy: -1 }));
+        // Beyond the ring: nothing.
+        assert_eq!(edge_handle_at((hw + EDGE_RING_M + 0.01, 0.0), size), None);
+        assert_eq!(edge_handle_at((0.0, hh + EDGE_RING_M + 0.01), size), None);
+        assert_eq!(edge_handle_at((hw + EDGE_RING_M + 0.01, hh + 0.01), size), None);
+        // A tiny panel still has a ring.
+        assert_eq!(edge_handle_at((0.075 + out, 0.0), (0.15, 0.09)), Some(EdgeHandle { hx: 1, hy: 0 }));
+    }
+
+    #[test]
+    fn nothing_on_the_panel_is_ever_a_handle() {
+        // Every point of the quad, edges and corners included (the toolbar
+        // and its X button live inside the quad), on panels of any size.
+        for size in [(0.9, 0.5625), (0.56, 0.35), (0.15, 0.09), (2.0, 1.2)] {
+            let (hw, hh) = (size.0 / 2.0, size.1 / 2.0);
+            for i in 0..=40 {
+                for j in 0..=40 {
+                    let p = (-hw + size.0 * i as f32 / 40.0, -hh + size.1 * j as f32 / 40.0);
+                    assert_eq!(edge_handle_at(p, size), None, "{p:?} on {size:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn edge_handle_corner_wins_near_the_corner() {
+        let size = (0.9, 0.5625);
+        let (hw, hh) = (0.45, 0.28125);
+        // Just beside the right edge near its top end: the corner, not the edge.
+        assert_eq!(edge_handle_at((hw + 0.01, hh - 0.02), size), Some(EdgeHandle { hx: 1, hy: 1 }));
+        // Just above the top edge near its right end: also the corner.
+        assert_eq!(edge_handle_at((hw - 0.02, hh + 0.01), size), Some(EdgeHandle { hx: 1, hy: 1 }));
+        // Further along, the edge takes over.
+        assert_eq!(edge_handle_at((hw + 0.01, hh - EDGE_CORNER_M - 0.02), size), Some(EdgeHandle { hx: 1, hy: 0 }));
+        assert_eq!(edge_handle_at((hw - EDGE_CORNER_M - 0.02, hh + 0.01), size), Some(EdgeHandle { hx: 0, hy: 1 }));
+        // Bottom corner beside the toolbar's X: outside the quad only.
         assert_eq!(edge_handle_at((hw - 0.03, -hh + 0.01), size), None);
-        // Side and top edges away from the corners.
-        assert_eq!(edge_handle_at((-hw + 0.005, 0.0), size), Some(EdgeHandle { hx: -1, hy: 0 }));
-        assert_eq!(edge_handle_at((0.1, hh - 0.005), size), Some(EdgeHandle { hx: 0, hy: 1 }));
-        // The bottom edge belongs to the toolbar.
-        assert_eq!(edge_handle_at((0.0, -hh + 0.005), size), None);
-        // Inside, and outside the panel.
-        assert_eq!(edge_handle_at((0.0, 0.0), size), None);
-        assert_eq!(edge_handle_at((hw + 0.01, 0.0), size), None);
-        // A tiny panel keeps a content area.
-        assert_eq!(edge_handle_at((0.0, 0.0), (0.15, 0.09)), None);
+        assert_eq!(edge_handle_at((hw + 0.01, -hh + 0.03), size), Some(EdgeHandle { hx: 1, hy: -1 }));
+    }
+
+    #[test]
+    fn edge_handle_is_drawn_in_the_ring_pointing_along_the_resize() {
+        let size = (0.9, 0.5625);
+        for (hx, hy) in [(1, 1), (-1, 1), (1, -1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let h = EdgeHandle { hx, hy };
+            let (x, y) = edge_handle_draw_point(h, size);
+            // The drawn handle sits in its own catch zone, never on the panel.
+            assert_eq!(edge_handle_at((x, y), size), Some(h), "{h:?}");
+            assert!(x.abs() > 0.45 || y.abs() > 0.28125);
+        }
+        assert!((edge_handle_angle(EdgeHandle { hx: 1, hy: 0 })).abs() < 1e-6);
+        assert!((edge_handle_angle(EdgeHandle { hx: 0, hy: 1 }) - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert!((edge_handle_angle(EdgeHandle { hx: -1, hy: -1 }) + 3.0 * std::f32::consts::FRAC_PI_4).abs() < 1e-6);
     }
 
     #[test]

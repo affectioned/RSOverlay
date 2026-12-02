@@ -23,6 +23,7 @@
 //! the view, Esc exits.
 
 use crate::preview_mock::MockApp;
+use crate::vr_logic::{edge_handle_angle, edge_handle_draw_point, EdgeHandle, EDGE_HANDLE_SIZE_M};
 use anyhow::{Context, Result};
 use glam::{Mat4, Vec3};
 use rsoverlay_core::RuntimeMode;
@@ -91,7 +92,8 @@ struct Spec {
     width_m: f32,
     pose: Mat4,
     laser: Option<(f32, f32)>,
-    /// Window resize handle shown: (hx, hy, pressed).
+    /// Window resize handle shown outside the window: (hx, hy, pressed).
+    /// The laser rests on the handle (outside the panel).
     edge: Option<(i8, i8, bool)>,
 }
 
@@ -115,6 +117,8 @@ enum Preset {
     /// Window edge resize handle: hovered / being dragged (not in `ALL`).
     Resize,
     ResizeDrag,
+    /// The handle at the bottom-right corner, beside the toolbar's X (not in `ALL`).
+    ResizeX,
     /// The first-run tutorial card on step 1-6 (`--scene tutorial-3`), with
     /// what that step is about around it (not in `ALL`).
     Tutorial(u8),
@@ -137,6 +141,7 @@ impl Preset {
             "audio-outputs" => Self::AudioOutputs,
             "resize" => Self::Resize,
             "resize-drag" => Self::ResizeDrag,
+            "resize-x" => Self::ResizeX,
             t if t.starts_with("tutorial") => {
                 let step = t.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(1);
                 Self::Tutorial(step.clamp(1, rsoverlay_ui::tutorial::STEPS as u8))
@@ -160,6 +165,7 @@ impl Preset {
             Self::AudioOutputs => "audio-outputs",
             Self::Resize => "resize",
             Self::ResizeDrag => "resize-drag",
+            Self::ResizeX => "resize-x",
             Self::Tutorial(_) => "tutorial",
         }
     }
@@ -167,7 +173,7 @@ impl Preset {
     /// (yaw, pitch, dolly) the preset is framed from.
     fn camera(self) -> (f32, f32, f32) {
         match self {
-            Self::Work | Self::Resize | Self::ResizeDrag => (0.0, -0.20, -0.42),
+            Self::Work | Self::Resize | Self::ResizeDrag | Self::ResizeX => (0.0, -0.20, -0.42),
             Self::Gaming => (-0.02, -0.32, -0.05),
             Self::Social => (0.0, -0.30, -0.36),
             Self::Dashboard => (-0.10, -0.16, -0.18),
@@ -261,17 +267,22 @@ impl Preset {
                 2 => vec![card(2, None), wrist(false, Vec3::new(-0.30, 1.28, -0.40), Some((0.90, 0.07)))],
                 3 => vec![card(3, NEXT), window(MockApp::Editor, -24.0, 1.0, 1.55, 0.7, None)],
                 4 => {
-                    let mut editor = window(MockApp::Editor, -22.0, 1.0, 1.55, 0.8, Some((0.99, 0.04)));
-                    editor.edge = Some((1, 1, false));
+                    let mut editor = window(MockApp::Editor, -22.0, 1.0, 1.55, 0.8, None);
+                    with_handle(&mut editor, 1, 1, false);
                     vec![editor, card(4, None)]
                 }
                 5 => vec![card(5, NEXT), keyboard(arc(-6.0, 0.48, 1.16), None)],
                 _ => vec![card(6, NEXT), dash(Page::Home, -42.0, 0.72, 1.48, None)],
             },
+            Self::ResizeX => {
+                let mut editor = window(MockApp::Editor, 0.0, 1.05, 1.60, 0.9, None);
+                with_handle(&mut editor, 1, -1, false);
+                vec![window(MockApp::Notes, -40.0, 1.15, 1.58, 0.56, None), editor]
+            }
             Self::Resize | Self::ResizeDrag => {
                 let drag = self == Self::ResizeDrag;
-                let mut editor = window(MockApp::Editor, 0.0, 1.05, 1.60, if drag { 1.15 } else { 0.9 }, Some(if drag { (1.0, 0.0) } else { (0.99, 0.04) }));
-                editor.edge = Some((1, 1, drag));
+                let mut editor = window(MockApp::Editor, 0.0, 1.05, 1.60, if drag { 1.15 } else { 0.9 }, None);
+                with_handle(&mut editor, 1, 1, drag);
                 vec![window(MockApp::Notes, -40.0, 1.15, 1.58, 0.56, None), editor]
             }
             Self::WristCompact => vec![wrist(false, Vec3::new(-0.15, 1.30, -0.30), Some((0.90, 0.07)))],
@@ -281,6 +292,16 @@ impl Preset {
             Self::Audio | Self::AudioOutputs => vec![dash(Page::Audio, 0.0, 0.72, 1.48, None)],
         }
     }
+}
+
+/// Shows the resize handle `(hx, hy)` outside `spec`'s window, with the
+/// laser resting on it (in the ring around the window, beside the
+/// toolbar's X for a bottom corner).
+fn with_handle(spec: &mut Spec, hx: i8, hy: i8, pressed: bool) {
+    let (w, h) = (spec.width_m, spec.width_m * spec.size.tex.1 as f32 / spec.size.tex.0 as f32);
+    let (x, y) = edge_handle_draw_point(EdgeHandle { hx, hy }, (w, h));
+    spec.laser = Some((x / w + 0.5, 0.5 - y / h));
+    spec.edge = Some((hx, hy, pressed));
 }
 
 /// A point on a circle around the head: `yaw_deg` right of straight
@@ -409,6 +430,11 @@ pub fn run(
         e.render(&gpu.device, &gpu.queue, &beam_tex.view, raw, rsoverlay_ui::shell::paint_beam);
     }
     let beam = scene.quad(&gpu, &beam_tex.view);
+    let grip_tex = OverlayTarget::new(&gpu, 256, 256);
+    let mut grip_egui = EguiPanel::new(&gpu.device, grip_tex.format, 256, 256);
+    grip_egui.set_pixels_per_point(1.0);
+    grip_egui.set_clear(wgpu::Color::TRANSPARENT);
+    let grip = scene.quad(&gpu, &grip_tex.view);
 
     let mut preset = Preset::from_arg(test.scene.as_deref());
     // Wrist close-ups show the Media theme's album cover; the wide scenes
@@ -554,8 +580,7 @@ pub fn run(
                                 });
                             }
                         }
-                        if let Some((hx, hy, pressed)) = edge {
-                            rsoverlay_ui::shell::paint_resize_handle(ctx, hx, hy, pressed, width_m, accent);
+                        if let Some((_, _, pressed)) = edge {
                             if pressed {
                                 rsoverlay_ui::shell::paint_grab_hud(ctx, rsoverlay_ui::shell::GrabHud { width_m, dist_m: 0.0, resizing: true }, accent);
                             }
@@ -586,6 +611,24 @@ pub fn run(
                     let p = &panels[i];
                     scene.write_quad(&gpu, &p.quad, p.spec.pose, p.spec.width_m, p.height_m(), [1.0; 4]);
                     draws.push(&p.quad);
+                }
+                // The resize handle floats outside its window's edge.
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(256.0, 256.0))),
+                    time: Some(time),
+                    ..Default::default()
+                };
+                grip_egui.render(&gpu.device, &gpu.queue, &grip_tex.view, raw, rsoverlay_ui::shell::paint_resize_handle);
+                for p in panels.iter() {
+                    if let Some((hx, hy, pressed)) = p.spec.edge {
+                        let h = EdgeHandle { hx, hy };
+                        let (x, y) = edge_handle_draw_point(h, (p.spec.width_m, p.height_m()));
+                        let pose = p.spec.pose * Mat4::from_translation(Vec3::new(x, y, 0.004)) * Mat4::from_rotation_z(edge_handle_angle(h));
+                        let a = accent;
+                        let tint = if pressed { [a.r() as f32 / 255.0, a.g() as f32 / 255.0, a.b() as f32 / 255.0, 1.0] } else { [1.0; 4] };
+                        scene.write_quad(&gpu, &grip, pose, EDGE_HANDLE_SIZE_M, EDGE_HANDLE_SIZE_M, tint);
+                        draws.push(&grip);
+                    }
                 }
                 // One beam, from the right hand to whatever it points at.
                 if let Some(p) = panels.iter().find(|p| p.spec.laser.is_some()) {

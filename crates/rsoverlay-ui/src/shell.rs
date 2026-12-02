@@ -418,43 +418,27 @@ pub fn paint_grab_hud(ctx: &egui::Context, hud: GrabHud, accent: egui::Color32) 
     p.galley(pill.center() - galley.size() / 2.0, galley, theme::BG_ROOT);
 }
 
-/// The resize handle on a panel's rim while the laser is on it
-/// (`hx`, `hy` in -1..=1: the corner or edge, y up). Drawn in the
-/// panel's own texture, so it follows the rim however the panel moves or
-/// resizes; physical size is constant (`width_m` = the panel's width).
-/// `pressed`: being dragged, drawn in the accent.
-pub fn paint_resize_handle(ctx: &egui::Context, hx: i8, hy: i8, pressed: bool, width_m: f32, accent: egui::Color32) {
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("resize-handle")));
+/// The resize handle's own texture: a dark disc with a white double
+/// arrow along +X (the overlay is turned to point along the resize and
+/// tinted white, or the accent while dragged). It floats outside the
+/// window it resizes, so it never covers the window's own buttons.
+pub fn paint_resize_handle(ctx: &egui::Context) {
+    let p = ctx.layer_painter(egui::LayerId::background());
     let r = ctx.screen_rect();
-    let k = r.width() / width_m.max(0.01);
-    let (hw, hh) = (r.width() / 2.0, r.height() / 2.0);
-    let (thick, inset) = (0.009 * k, 0.007 * k);
-    let (arm, radius) = (0.05 * k, 0.018 * k);
-    let at = |x: f32, y: f32| egui::pos2(r.center().x + x, r.center().y - y);
-    let (sx, sy) = (f32::from(hx), f32::from(hy));
-    let pts: Vec<egui::Pos2> = if hx != 0 && hy != 0 {
-        // Corner: two arms joined by a rounded bend, hugging the corner.
-        let (cx, cy) = (sx * (hw - inset - thick / 2.0), sy * (hh - inset - thick / 2.0));
-        let mut v = vec![at(cx - sx * arm, cy)];
-        for i in 0..=8 {
-            let a = i as f32 / 8.0 * std::f32::consts::FRAC_PI_2;
-            v.push(at(cx - sx * radius + sx * radius * a.sin(), cy - sy * radius + sy * radius * a.cos()));
-        }
-        v.push(at(cx, cy - sy * arm));
-        v
-    } else if hx != 0 {
-        let x = sx * (hw - inset - thick / 2.0);
-        vec![at(x, arm), at(x, -arm)]
-    } else {
-        let y = sy * (hh - inset - thick / 2.0);
-        vec![at(-arm, y), at(arm, y)]
-    };
-    let (fill, thick) = if pressed { (accent, thick * 1.25) } else { (egui::Color32::from_white_alpha(235), thick) };
-    for (w, c) in [(thick + 0.005 * k, egui::Color32::from_black_alpha(150)), (thick, fill)] {
-        p.add(egui::Shape::line(pts.clone(), egui::Stroke::new(w, c)));
-        for e in [pts[0], pts[pts.len() - 1]] {
-            p.circle_filled(e, w / 2.0, c);
-        }
+    let (c, s) = (r.center(), r.width().min(r.height()) / 2.0);
+    p.circle_filled(c, s * 0.96, egui::Color32::from_black_alpha(215));
+    p.circle_stroke(c, s * 0.93, egui::Stroke::new(s * 0.07, egui::Color32::from_white_alpha(90)));
+    let (len, head, half) = (s * 0.56, s * 0.30, s * 0.26);
+    let stroke = egui::Stroke::new(s * 0.14, egui::Color32::WHITE);
+    p.line_segment([c - egui::vec2(len - head * 0.5, 0.0), c + egui::vec2(len - head * 0.5, 0.0)], stroke);
+    for d in [-1.0_f32, 1.0] {
+        let tip = c + egui::vec2(d * len, 0.0);
+        let back = c + egui::vec2(d * (len - head), 0.0);
+        p.add(egui::Shape::convex_polygon(
+            vec![tip, back + egui::vec2(0.0, half), back - egui::vec2(0.0, half)],
+            egui::Color32::WHITE,
+            egui::Stroke::NONE,
+        ));
     }
 }
 

@@ -2040,7 +2040,7 @@ fn vr_panels_card(
         ui.checkbox(&mut ptr.autohide_toolbars, "Auto-hide window toolbars")
             .on_hover_text("A window's toolbar (dock, opacity, size, close) only appears while your laser is on it. Cleaner for watching a game or video.");
         ui.checkbox(&mut ptr.edge_resize, "Resize handles on window edges")
-            .on_hover_text("Point at a window's edge or corner: a handle appears. Hold the trigger and drag to resize it.");
+            .on_hover_text("Point just outside a window's edge or corner: a handle appears next to it. Hold the trigger and drag to resize it.");
         ui.checkbox(axis_lock, "One stick action at a time")
             .on_hover_text("While grabbing: push/pull (stick up/down) and resize (stick left/right) don't mix. The direction you push first wins until the stick returns to centre.");
         ui.horizontal(|ui| {
