@@ -80,6 +80,9 @@ enum Content {
     Keyboard,
     Widgets(Vec<WidgetKind>),
     Window(MockApp),
+    /// A window cropped to part of it (`[u0, v0, u1, v1]`), or, `true`,
+    /// in crop mode: the whole window with that crop outlined.
+    CropWindow(MockApp, [f32; 4], bool),
     /// The first-run card, on this step (1-based).
     Tutorial(u8),
 }
@@ -114,6 +117,10 @@ enum Preset {
     /// Dashboard Audio page: volume + the device pickers (not in `ALL`).
     Audio,
     AudioOutputs,
+    /// A window cropped to its middle band, big (`--scene crop`), and
+    /// crop mode on the same window (`--scene crop-edit`); not in `ALL`.
+    Crop,
+    CropEdit,
     /// Window edge resize handle: hovered / being dragged (not in `ALL`).
     Resize,
     ResizeDrag,
@@ -139,6 +146,8 @@ impl Preset {
             "keyboard-favs" => Self::KeyboardFavs,
             "audio" => Self::Audio,
             "audio-outputs" => Self::AudioOutputs,
+            "crop" => Self::Crop,
+            "crop-edit" => Self::CropEdit,
             "resize" => Self::Resize,
             "resize-drag" => Self::ResizeDrag,
             "resize-x" => Self::ResizeX,
@@ -163,6 +172,8 @@ impl Preset {
             Self::KeyboardFavs => "keyboard-favs",
             Self::Audio => "audio",
             Self::AudioOutputs => "audio-outputs",
+            Self::Crop => "crop",
+            Self::CropEdit => "crop-edit",
             Self::Resize => "resize",
             Self::ResizeDrag => "resize-drag",
             Self::ResizeX => "resize-x",
@@ -173,7 +184,7 @@ impl Preset {
     /// (yaw, pitch, dolly) the preset is framed from.
     fn camera(self) -> (f32, f32, f32) {
         match self {
-            Self::Work | Self::Resize | Self::ResizeDrag | Self::ResizeX => (0.0, -0.20, -0.42),
+            Self::Work | Self::Crop | Self::CropEdit | Self::Resize | Self::ResizeDrag | Self::ResizeX => (0.0, -0.20, -0.42),
             Self::Gaming => (-0.02, -0.32, -0.05),
             Self::Social => (0.0, -0.30, -0.36),
             Self::Dashboard => (-0.10, -0.16, -0.18),
@@ -261,6 +272,19 @@ impl Preset {
                 widget(vec![WidgetKind::System, WidgetKind::NowPlaying], -40.0, 0.75, 1.52),
                 dash(Page::Home, 0.0, 0.72, 1.48, Some((0.07, 0.27))),
             ],
+            // The editor cropped to its code band: the same window as in
+            // crop-edit, big, beside the whole notes window for scale.
+            Self::Crop => {
+                let c = CROP_DEMO;
+                let mut editor = window(MockApp::Editor, 0.0, 1.05, 1.60, crop_scene_width(c), Some((0.62, 0.42)));
+                editor.content = Content::CropWindow(MockApp::Editor, c, false);
+                vec![window(MockApp::Notes, -40.0, 1.15, 1.58, 0.56, None), editor]
+            }
+            Self::CropEdit => {
+                let mut editor = window(MockApp::Editor, 0.0, 1.05, 1.60, 0.9, Some((0.30, 0.72)));
+                editor.content = Content::CropWindow(MockApp::Editor, CROP_DEMO, true);
+                vec![window(MockApp::Notes, -40.0, 1.15, 1.58, 0.56, None), editor]
+            }
             Self::Tutorial(step) => match step {
                 1 => vec![card(1, NEXT)],
                 // Looking down at the wrist; the laser on More.
@@ -292,6 +316,44 @@ impl Preset {
             Self::Audio | Self::AudioOutputs => vec![dash(Page::Audio, 0.0, 0.72, 1.48, None)],
         }
     }
+}
+
+/// The crop the `crop` / `crop-edit` scenes show: a wide band of the
+/// editor's middle.
+const CROP_DEMO: [f32; 4] = [0.0, 0.30, 1.0, 0.66];
+/// Size of the mock window the crop scenes pretend to capture.
+const CROP_SRC: (u32, u32) = (1920, 1080);
+
+/// Panel width for the cropped editor in the `crop` scene: the same
+/// metres per source pixel as the whole window at 0.9 m (what the VR
+/// shell does when a crop is applied).
+fn crop_scene_width(c: [f32; 4]) -> f32 {
+    let crop = rsoverlay_core::crop::CropRect::from_array(c);
+    let content = (WIN.tex.0 as f32 / WIN.ppp, WIN.tex.1 as f32 / WIN.ppp - window_panel::TOOLBAR_H - 6.0);
+    let (w, h) = crop.size_px(CROP_SRC.0, CROP_SRC.1);
+    crate::vr_logic::crop_resized_width(0.9, content, (CROP_SRC.0 as f32, CROP_SRC.1 as f32), (w as f32, h as f32))
+}
+
+/// A mock window as the VR shell draws it with a crop: only the cropped
+/// part of the (virtual 1920 x 1080) window, filling the panel's content
+/// box at its own proportions; in crop mode, the whole window with the
+/// crop outlined.
+fn paint_crop_window(ui: &mut egui::Ui, body: egui::Rect, app: MockApp, c: [f32; 4], edit: bool, accent: egui::Color32) {
+    use rsoverlay_core::crop::CropRect;
+    let crop = CropRect::from_array(c);
+    let aspect = if edit { CROP_SRC.0 as f32 / CROP_SRC.1 as f32 } else { crop.aspect_px(CROP_SRC.0, CROP_SRC.1) };
+    let (w, h) = window_panel::fit(aspect, body.width(), body.height());
+    let shown = egui::Rect::from_center_size(body.center(), egui::vec2(w, h));
+    if edit {
+        app.paint(ui, shown);
+        window_panel::paint_crop_overlay(ui.painter(), shown, crop, false, accent);
+        return;
+    }
+    let (vw, vh) = (shown.width() / crop.width(), shown.height() / crop.height());
+    let full = egui::Rect::from_min_size(shown.min - egui::vec2(crop.u0 * vw, crop.v0 * vh), egui::vec2(vw, vh));
+    let mut clipped = ui.child_ui(shown, egui::Layout::default());
+    clipped.set_clip_rect(shown);
+    app.paint(&clipped, full);
 }
 
 /// Shows the resize handle `(hx, hy)` outside `spec`'s window, with the
@@ -569,6 +631,21 @@ pub fn run(
                             Content::Widgets(tabs) => {
                                 let _ = dev_view.widget_ui(ctx, &tabs, 0, Attach::World, false, None, None);
                             }
+                            Content::CropWindow(app, crop, edit) => {
+                                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
+                                    let full = ui.max_rect();
+                                    let bar = egui::Rect::from_min_max(egui::pos2(full.left(), full.bottom() - window_panel::TOOLBAR_H), full.max);
+                                    let body = egui::Rect::from_min_max(full.min, egui::pos2(full.right(), bar.top() - 6.0));
+                                    paint_crop_window(ui, body, app, crop, edit, accent);
+                                    if edit {
+                                        let _ = window_panel::crop_bar(ui, bar, true, accent);
+                                    } else {
+                                        let mut opacity = 1.0;
+                                        let menu = window_panel::WindowMenu { resizable: true, smooth: false, tilt: Some(false), snap: Some(true), switch: true, crop: Some(true) };
+                                        let _ = window_panel::toolbar(ui, bar, app.title(), None, Attach::World, false, None, Some(menu), Some(&mut opacity), accent);
+                                    }
+                                });
+                            }
                             Content::Window(app) => {
                                 egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
                                     let full = ui.max_rect();
@@ -576,7 +653,7 @@ pub fn run(
                                     let body = egui::Rect::from_min_max(full.min, egui::pos2(full.right(), bar.top() - 6.0));
                                     app.paint(ui, body);
                                     let mut opacity = 1.0;
-                                    let _ = window_panel::toolbar(ui, bar, app.title(), None, Attach::World, false, None, Some(window_panel::WindowMenu { resizable: true, smooth: false, tilt: Some(false), snap: Some(true), switch: true }), Some(&mut opacity), accent);
+                                    let _ = window_panel::toolbar(ui, bar, app.title(), None, Attach::World, false, None, Some(window_panel::WindowMenu { resizable: true, smooth: false, tilt: Some(false), snap: Some(true), switch: true, crop: Some(false) }), Some(&mut opacity), accent);
                                 });
                             }
                         }

@@ -14,6 +14,7 @@
 use crate::theme;
 use crate::views::{CaptureSource, MirrorHandle, MirrorHit, SourcePicker};
 use crate::motion;
+pub use rsoverlay_core::crop::CropRect;
 
 /// Where a window overlay is docked.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -64,6 +65,41 @@ pub struct WindowPanelAction {
     pub toggle_snap: bool,
     /// "Show another window here": pick a new source for this panel.
     pub switch: bool,
+    /// Crop pill clicked: enter crop mode.
+    pub crop_start: bool,
+    /// Crop mode: a new rectangle was dragged out.
+    pub crop_set: Option<CropRect>,
+    /// Crop mode: Reset clicked (back to the whole window).
+    pub crop_reset: bool,
+    /// Crop mode: Done clicked.
+    pub crop_done: bool,
+}
+
+/// A window panel's crop, as `show` draws it.
+#[derive(Copy, Clone, Debug)]
+pub struct CropView {
+    pub crop: CropRect,
+    /// Crop mode: the capture handed to `show` is the whole window and
+    /// the crop is outlined on it for dragging a new one.
+    pub editing: bool,
+}
+
+/// The part of `h` a crop leaves visible: its size in source pixels, the
+/// texture sub-rectangle holding it and the OS cursor within it. An
+/// uncropped handle comes back unchanged.
+pub fn apply_crop(h: MirrorHandle, crop: &CropRect) -> MirrorHandle {
+    if crop.is_full() {
+        return h;
+    }
+    let (width, height) = crop.size_px(h.width, h.height);
+    let (u0, v0, u1, v1) = crop.in_uv((h.uv.min.x, h.uv.min.y), (h.uv.max.x, h.uv.max.y));
+    MirrorHandle {
+        width,
+        height,
+        uv: egui::Rect::from_min_max(egui::pos2(u0, v0), egui::pos2(u1, v1)),
+        cursor: h.cursor.and_then(|c| crop.from_source((c.x, c.y)).map(|(u, v)| egui::vec2(u, v))),
+        ..h
+    }
 }
 
 /// Window sizes on the toolbar's Size menu (outer size, pixels).
@@ -89,9 +125,11 @@ pub fn show(
     smooth: bool,
     tilt: Option<bool>,
     snap: Option<bool>,
+    crop: Option<CropView>,
     accent: egui::Color32,
 ) -> WindowPanelAction {
     let mut out = WindowPanelAction::default();
+    let editing = crop.is_some_and(|c| c.editing);
     egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
         let full = ui.max_rect();
         let bar = egui::Rect::from_min_max(egui::pos2(full.left(), full.bottom() - TOOLBAR_H), full.max);
@@ -114,12 +152,14 @@ pub fn show(
                         .uv(m.uv)
                         .rounding(8.0)
                         .tint(egui::Color32::WHITE.gamma_multiply(a))
-                        .sense(egui::Sense::click()),
+                        .sense(if editing { egui::Sense::click_and_drag() } else { egui::Sense::click() }),
                 );
                 crate::views::paint_mirror_cursor(ui, rect, m.cursor);
                 out.image_rect = Some(rect);
                 theme::mark_hit_area(ui.ctx(), rect.expand(2.0));
-                if input_blocked {
+                if let Some(cv) = crop.filter(|c| c.editing) {
+                    out.crop_set = crop_drag(ui, &resp, rect, cv.crop, accent);
+                } else if input_blocked {
                     uac_banner(ui, rect);
                 } else if let Some(pos) = resp.hover_pos().or_else(|| resp.interact_pointer_pos()) {
                     let u = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
@@ -141,15 +181,96 @@ pub fn show(
         let mut op = opacity;
         // Window menu: smooth refresh for any capture; sizes only for
         // real windows Windows lets us touch.
-        let menu = mirror.map(|m| WindowMenu { resizable: m.resizable && !input_blocked, smooth, tilt, snap, switch: true });
+        let menu = mirror.map(|m| WindowMenu {
+            resizable: m.resizable && !input_blocked,
+            smooth,
+            tilt,
+            snap,
+            switch: true,
+            crop: crop.map(|c| !c.crop.is_full()),
+        });
         // Auto-hidden toolbars leave their strip empty (no layout jump).
-        if show_toolbar {
+        if let Some(cv) = crop.filter(|c| c.editing) {
+            // Crop mode swaps the toolbar for its own bar, always shown.
+            (out.crop_reset, out.crop_done) = crop_bar(ui, bar, !cv.crop.is_full(), accent);
+        } else if show_toolbar {
             let t = toolbar(ui, bar, title, icon, attach, linked, pinned, menu, Some(&mut op), accent);
             (out.attach, out.close, out.unlink, out.toggle_pin, out.resize, out.toggle_smooth, out.readable, out.toggle_tilt, out.toggle_snap, out.switch) =
                 (t.attach, t.close, t.unlink, t.toggle_pin, t.resize, t.toggle_smooth, t.readable, t.toggle_tilt, t.toggle_snap, t.switch);
+            out.crop_start = t.crop;
         }
         if (op - opacity).abs() > f32::EPSILON {
             out.opacity = Some(op);
+        }
+    });
+    out
+}
+
+/// Crop mode on the whole-window image at `rect`: dim what the crop
+/// leaves out, outline it, and let the laser drag out a new rectangle
+/// (shown live). Returns the rectangle when the drag ends.
+fn crop_drag(ui: &egui::Ui, resp: &egui::Response, rect: egui::Rect, crop: CropRect, accent: egui::Color32) -> Option<CropRect> {
+    // (where the drag started, the rectangle it has drawn so far).
+    let id = resp.id.with("crop-drag");
+    let norm = |p: egui::Pos2| ((p.x - rect.left()) / rect.width(), (p.y - rect.top()) / rect.height());
+    if resp.drag_started() {
+        // Where the button went down, not where egui noticed a drag.
+        let at = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
+        ui.data_mut(|d| d.insert_temp(id, (at, None::<CropRect>)));
+    }
+    let (start, mut live) = ui.data(|d| d.get_temp::<(Option<egui::Pos2>, Option<CropRect>)>(id)).unwrap_or_default();
+    if let (Some(a), Some(b), true) = (start, resp.interact_pointer_pos(), resp.dragged()) {
+        live = Some(CropRect::from_drag(norm(a), norm(b)));
+        ui.data_mut(|d| d.insert_temp(id, (start, live)));
+    }
+    paint_crop_overlay(ui.painter(), rect, live.unwrap_or(crop), live.is_some(), accent);
+    if resp.drag_released() {
+        // The release frame may no longer carry the pointer: the last
+        // rectangle drawn is the answer.
+        ui.data_mut(|d| d.remove::<(Option<egui::Pos2>, Option<CropRect>)>(id));
+        return live;
+    }
+    None
+}
+
+/// The crop outline over the whole-window image at `rect`: what stays is
+/// bright inside an accent frame with corner grips, the rest is dimmed.
+/// `live`: being dragged right now (a thicker frame).
+pub fn paint_crop_overlay(p: &egui::Painter, rect: egui::Rect, crop: CropRect, live: bool, accent: egui::Color32) {
+    let at = |u: f32, v: f32| egui::pos2(rect.left() + u * rect.width(), rect.top() + v * rect.height());
+    let keep = egui::Rect::from_min_max(at(crop.u0, crop.v0), at(crop.u1, crop.v1));
+    let dim = egui::Color32::from_black_alpha(165);
+    if !crop.is_full() {
+        for r in [
+            egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), keep.top())),
+            egui::Rect::from_min_max(egui::pos2(rect.left(), keep.bottom()), rect.max),
+            egui::Rect::from_min_max(egui::pos2(rect.left(), keep.top()), egui::pos2(keep.left(), keep.bottom())),
+            egui::Rect::from_min_max(egui::pos2(keep.right(), keep.top()), egui::pos2(rect.right(), keep.bottom())),
+        ] {
+            p.rect_filled(r, 0.0, dim);
+        }
+    }
+    p.rect_stroke(keep, 2.0, egui::Stroke::new(if live { 4.0_f32 } else { 3.0 }, accent));
+    for c in [keep.left_top(), keep.right_top(), keep.left_bottom(), keep.right_bottom()] {
+        p.circle_filled(c, 7.0, accent);
+        p.circle_stroke(c, 7.0, egui::Stroke::new(1.5_f32, theme::BG_ROOT));
+    }
+}
+
+/// Crop mode's own bottom bar: what to do, Reset and Done. Returns
+/// (reset, done) clicked.
+pub fn crop_bar(ui: &mut egui::Ui, bar: egui::Rect, can_reset: bool, accent: egui::Color32) -> (bool, bool) {
+    theme::mark_hit_area(ui.ctx(), bar.expand2(egui::vec2(0.0, 4.0)).with_min_y(bar.top() - 8.0));
+    ui.painter().rect_filled(bar, 14.0, theme::BG_ROOT);
+    ui.painter().rect_stroke(bar, 14.0, egui::Stroke::new(1.0_f32, accent));
+    let mut bar_ui = ui.child_ui(bar.shrink2(egui::vec2(16.0, 8.0)), egui::Layout::left_to_right(egui::Align::Center));
+    bar_ui.add(egui::Label::new(theme::body("Crop: drag over the part of the window to keep")).truncate(true));
+    let mut out = (false, false);
+    bar_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        out.1 = pill(ui, "Done", true, accent).on_hover_text("Show only the outlined part").clicked();
+        if can_reset {
+            ui.add_space(8.0);
+            out.0 = pill(ui, "Reset", false, accent).on_hover_text("Show the whole window again").clicked();
         }
     });
     out
@@ -190,6 +311,8 @@ pub struct WindowMenu {
     pub snap: Option<bool>,
     /// "Show another window here" item.
     pub switch: bool,
+    /// Crop pill (Some = shown, lit while a crop is on).
+    pub crop: Option<bool>,
 }
 
 /// What the toolbar's controls asked for this frame.
@@ -210,6 +333,8 @@ pub struct ToolbarOut {
     pub toggle_snap: bool,
     /// "Show another window here" picked.
     pub switch: bool,
+    /// Crop pill clicked.
+    pub crop: bool,
 }
 
 /// A window panel's bottom toolbar: app icon + title, dock + close, and
@@ -266,6 +391,17 @@ pub fn toolbar(
             };
             if pill(ui, "Snap", on, accent).on_hover_text(tip).clicked() {
                 out.toggle_snap = true;
+            }
+        }
+        if let Some(on) = menu.and_then(|m| m.crop) {
+            ui.add_space(8.0);
+            let tip = if on {
+                "Cropped: only part of this window shows. Click to change the part or show the whole window again."
+            } else {
+                "Crop: show only part of this window (the waveforms of a DJ app, a chat column) and make it big."
+            };
+            if pill(ui, "Crop", on, accent).on_hover_text(tip).clicked() {
+                out.crop = true;
             }
         }
         if let Some(op) = opacity {
@@ -606,5 +742,114 @@ fn shell_truncate(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         None => s.to_string(),
         Some((i, _)) => format!("{}…", &s[..i]),
+    }
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use super::*;
+
+    const ACCENT: egui::Color32 = egui::Color32::from_rgb(200, 90, 120);
+
+    fn handle() -> MirrorHandle {
+        // A window capture in the top-left 60% x 80% of its shared texture,
+        // with the OS cursor at the middle of the window.
+        let mut h = MirrorHandle::full(egui::TextureId::default(), 2000, 1000);
+        h.uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(0.6, 0.8));
+        h.cursor = Some(egui::vec2(0.5, 0.5));
+        h
+    }
+
+    #[test]
+    fn a_full_crop_leaves_the_handle_alone() {
+        let h = apply_crop(handle(), &CropRect::FULL);
+        assert_eq!((h.width, h.height, h.uv, h.cursor), (2000, 1000, handle().uv, handle().cursor));
+    }
+
+    #[test]
+    fn a_crop_narrows_size_texture_window_and_cursor_to_its_part() {
+        let crop = CropRect { u0: 0.25, v0: 0.5, u1: 0.75, v1: 1.0 };
+        let h = apply_crop(handle(), &crop);
+        assert_eq!((h.width, h.height), (1000, 500));
+        // uv: half of the 0.6 x 0.8 region, from its middle.
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
+        assert!(close(h.uv.min.x, 0.15) && close(h.uv.max.x, 0.45) && close(h.uv.min.y, 0.4) && close(h.uv.max.y, 0.8), "{:?}", h.uv);
+        // The cursor at the window's middle is on the crop's top edge, centred.
+        let c = h.cursor.unwrap();
+        assert!(close(c.x, 0.5) && close(c.y, 0.0), "{c:?}");
+        // A cursor outside the crop isn't drawn.
+        let mut away = handle();
+        away.cursor = Some(egui::vec2(0.1, 0.1));
+        assert_eq!(apply_crop(away, &crop).cursor, None);
+    }
+
+    /// One frame of `show` with `events`; returns what it reported.
+    fn frame(ctx: &egui::Context, t: f64, events: Vec<egui::Event>, h: MirrorHandle, crop: CropView) -> WindowPanelAction {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+            time: Some(t),
+            events,
+            ..Default::default()
+        };
+        let mut act = None;
+        let _ = ctx.run(raw, |ctx| {
+            act = Some(show(ctx, "rekordbox", Some(h), Attach::World, false, None, false, 1.0, None, true, false, None, None, Some(crop), ACCENT));
+        });
+        act.unwrap()
+    }
+
+    #[test]
+    fn a_laser_point_on_a_cropped_panel_is_a_pixel_of_the_real_window() {
+        let ctx = egui::Context::default();
+        let crop = CropRect { u0: 0.5, v0: 0.25, u1: 1.0, v1: 0.75 };
+        let shown = apply_crop(MirrorHandle::full(egui::TextureId::default(), 2000, 1000), &crop);
+        let act = frame(&ctx, 0.0, vec![], shown, CropView { crop, editing: false });
+        let rect = act.image_rect.unwrap();
+        // The drawn image keeps the crop's proportions (1000 x 500).
+        assert!((rect.width() / rect.height() - 2.0).abs() < 0.01, "{rect:?}");
+        // The middle of the drawn part is the middle of that part of the window.
+        let local = ((rect.center().x - rect.left()) / rect.width(), (rect.center().y - rect.top()) / rect.height());
+        assert_eq!(crop.to_source_px(local, 2000, 1000), (1500, 500));
+        // Its top-left corner is the crop's top-left pixel.
+        assert_eq!(crop.to_source_px((0.0, 0.0), 2000, 1000), (1000, 250));
+    }
+
+    #[test]
+    fn dragging_in_crop_mode_draws_out_a_rectangle() {
+        let ctx = egui::Context::default();
+        let whole = MirrorHandle::full(egui::TextureId::default(), 1920, 1080);
+        let view = CropView { crop: CropRect::FULL, editing: true };
+        let rect = frame(&ctx, 0.0, vec![], whole, view).image_rect.unwrap();
+        let at = |u: f32, v: f32| egui::pos2(rect.left() + u * rect.width(), rect.top() + v * rect.height());
+        let press = |p| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() };
+        let release = |p| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() };
+        let (a, b) = (at(0.2, 0.6), at(0.9, 0.8));
+        let mut got = None;
+        let steps = [
+            vec![egui::Event::PointerMoved(a)],
+            vec![press(a)],
+            vec![egui::Event::PointerMoved(at(0.5, 0.7))],
+            vec![egui::Event::PointerMoved(b)],
+            vec![release(b)],
+            vec![],
+        ];
+        for (i, events) in steps.into_iter().enumerate() {
+            let act = frame(&ctx, 0.1 * (i + 1) as f64, events, whole, view);
+            got = got.or(act.crop_set);
+        }
+        let c = got.expect("a crop came out of the drag");
+        let close = |a: f32, b: f32| (a - b).abs() < 0.02;
+        assert!(close(c.u0, 0.2) && close(c.v0, 0.6) && close(c.u1, 0.9) && close(c.v1, 0.8), "{c:?}");
+    }
+
+    #[test]
+    fn crop_mode_has_its_own_bar_and_the_toolbar_has_a_crop_pill() {
+        let ctx = egui::Context::default();
+        let whole = MirrorHandle::full(egui::TextureId::default(), 1920, 1080);
+        // No click, no request.
+        let act = frame(&ctx, 0.0, vec![], whole, CropView { crop: CropRect::FULL, editing: true });
+        assert!(!act.crop_done && !act.crop_reset && act.crop_set.is_none());
+        let act = frame(&ctx, 0.1, vec![], whole, CropView { crop: CropRect::FULL, editing: false });
+        assert!(!act.crop_start);
     }
 }

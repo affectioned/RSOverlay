@@ -702,6 +702,10 @@ mod imp {
         /// Until then, shape changes are adopted without resizing (a
         /// layout just put the real window back at its saved size).
         aspect_adopt_until: f64,
+        /// The part of the capture this panel shows (whole window by default).
+        crop: window_panel::CropRect,
+        /// Crop mode: the panel shows the whole window with the crop outlined.
+        crop_edit: bool,
     }
 
     impl WinOverlay {
@@ -710,6 +714,14 @@ mod imp {
         fn size_m(&self) -> (f32, f32) {
             let (tw, th) = self.panel.tex;
             (self.panel.width_m, self.panel.width_m * th as f32 / tw.max(1) as f32)
+        }
+
+        /// The capture as this panel shows it: cropped, or the whole
+        /// window while the crop is being edited. Pixel sizes are the
+        /// shown part's; `crop.to_source_px` maps back to the window.
+        fn shown_handle(&self) -> Option<rsoverlay_ui::views::MirrorHandle> {
+            let h = self.mirror.as_ref()?.handle();
+            Some(if self.crop_edit { h } else { window_panel::apply_crop(h, &self.crop) })
         }
     }
 
@@ -824,6 +836,8 @@ mod imp {
             content_frac: 1.0,
             aspect: None,
             aspect_adopt_until: f64::NEG_INFINITY,
+            crop: window_panel::CropRect::FULL,
+            crop_edit: false,
         })
     }
 
@@ -877,6 +891,7 @@ mod imp {
                     curvature: (w.curvature > 0.0).then_some(w.curvature),
                     smooth: w.smooth,
                     no_snap: w.no_snap,
+                    crop: (!w.crop.is_full()).then(|| w.crop.to_array()),
                     desktop: w
                         .mirror
                         .as_ref()
@@ -932,6 +947,8 @@ mod imp {
             content_frac: 1.0,
             aspect: None,
             aspect_adopt_until: f64::NEG_INFINITY,
+            crop: window_panel::CropRect::FULL,
+            crop_edit: false,
         })
     }
 
@@ -2566,7 +2583,7 @@ mod imp {
             // per texel (see vr_logic::native_render_k).
             let held = grab.as_ref().map(|g| g.panel);
             for (i, w) in wins.iter_mut().enumerate() {
-                match w.mirror.as_ref().map(|m| m.handle().width) {
+                match w.shown_handle().map(|h| h.width) {
                     Some(src) => {
                         let drawn = w.content_frac * w.panel.tex.0 as f32;
                         let want = native_render_k(w.panel.render_k, src, drawn);
@@ -2584,7 +2601,7 @@ mod imp {
             // Size preservation: the capture changed shape (another window
             // shown here, or the window resized) → keep the chosen side.
             for (i, w) in wins.iter_mut().enumerate() {
-                let Some(h) = w.mirror.as_ref().map(|m| m.handle()) else { continue };
+                let Some(h) = w.shown_handle() else { continue };
                 if h.width == 0 || h.height == 0 || held == Some(i + WIN0) {
                     continue;
                 }
@@ -3099,6 +3116,81 @@ mod imp {
                     }
                 }
             }
+            // ── DJ layout: rekordbox / Serato wide at deck height ahead of
+            // you, its second window (the browser) to the right.
+            if std::mem::take(&mut dev_view.dj_request) {
+                dev_view.dj_note = Some(match &hmd {
+                    None => "Put your headset on first".to_string(),
+                    Some(h) => {
+                        let sources = list_sources();
+                        let found: Vec<(rsoverlay_ui::views::CaptureSource, Option<String>, u64, String)> = sources
+                            .into_iter()
+                            .filter_map(|src| {
+                                let rsoverlay_ui::views::CaptureSource::Window { hwnd, .. } = &src else { return None };
+                                let exe = rsoverlay_capture::window::window_app(*hwnd);
+                                let area = rsoverlay_capture::window::window_frame_rect(*hwnd).map_or(0, |(_, _, w, h)| u64::from(w) * u64::from(h));
+                                let title = src.label();
+                                Some((src, exe, area, title))
+                            })
+                            .collect();
+                        let cands: Vec<rsoverlay_core::dj::Candidate<'_>> = found
+                            .iter()
+                            .enumerate()
+                            .map(|(id, (_, exe, area, title))| rsoverlay_core::dj::Candidate { id, exe: exe.as_deref(), title, area: *area })
+                            .collect();
+                        match rsoverlay_core::dj::pick(&cands) {
+                            None => rsoverlay_core::dj::START_FIRST.to_string(),
+                            Some(pick) => {
+                                let eye = to_affine(h).translation;
+                                let fwd = -to_affine(h).matrix3.z_axis;
+                                let (main_pose, side_pose) = dj_poses(eye, fwd);
+                                let mut placed = 0;
+                                for (id, pose, width) in [(Some(pick.main), main_pose, DJ_MAIN_WIDTH_M), (pick.side, side_pose, DJ_SIDE_WIDTH_M)] {
+                                    let Some(src) = id.map(|i| found[i].0.clone()) else { continue };
+                                    let k = match wins.iter().position(|w| w.mirror.as_ref().is_some_and(|m| m.source == src)) {
+                                        Some(k) => Some(k),
+                                        None if wins.iter().filter(|w| w.mirror.is_some()).count() < MAX_WINDOWS && wins.len() < MAX_FLOATING => {
+                                            win_seq += 1;
+                                            match open_window(&overlay, &gpu, win_seq, src, pose, &dev_view.sources.icons) {
+                                                Ok(w) => {
+                                                    wins.push(w);
+                                                    Some(wins.len() - 1)
+                                                }
+                                                Err(e) => {
+                                                    warn!("DJ layout: {e:#}");
+                                                    None
+                                                }
+                                            }
+                                        }
+                                        None => {
+                                            warn!("DJ layout: window limit ({MAX_WINDOWS}) reached");
+                                            None
+                                        }
+                                    };
+                                    if let Some(k) = k {
+                                        let w = &mut wins[k];
+                                        w.rel = None;
+                                        w.attach = Attach::World;
+                                        w.group = None;
+                                        w.world = pose;
+                                        w.pinned = true;
+                                        w.panel.set_width(&overlay, width);
+                                        if let Err(e) = overlay.set_transform_absolute(w.panel.handle, &from_affine(&pose)) {
+                                            warn!("DJ layout: place: {e:#}");
+                                        }
+                                        placed += 1;
+                                    }
+                                }
+                                if placed == 0 {
+                                    "Couldn't open the DJ window (too many windows open?)".to_string()
+                                } else {
+                                    format!("Placed {}{}", pick.app.label(), if placed > 1 { " and its second window" } else { "" })
+                                }
+                            }
+                        }
+                    }
+                });
+            }
             // A pick after "Show another window here" goes into that panel
             // (dropped once the dashboard is closed without picking).
             if !dash.visible {
@@ -3213,6 +3305,10 @@ mod imp {
                     }
                     let (title, handle_m, attach, blocked) =
                         (mirror.source.label(), mirror.handle(), w.attach, w.input_blocked);
+                    // Cropped, the panel shows (and hit-tests) part of the
+                    // window; in crop mode all of it, the crop outlined.
+                    let crop_view = window_panel::CropView { crop: w.crop, editing: w.crop_edit };
+                    let handle_shown = if w.crop_edit { handle_m } else { window_panel::apply_crop(handle_m, &w.crop) };
                     let touch_mode = dev_view.pointer.touch_input;
                     let icon = w.icon.as_ref().map(|t| t.id());
                     let (linked, opacity, pinned, smooth) = (w.group.is_some(), w.opacity, Some(w.pinned), w.smooth);
@@ -3227,7 +3323,7 @@ mod imp {
                     let events = lf.events.clone();
                     w.panel.render(&gpu, &overlay, time, dt, lf.events, |ctx| {
                         mirror.refresh(&gpu);
-                        act = window_panel::show(ctx, &title, Some(handle_m), attach, blocked, icon, linked, opacity, pinned, show_toolbar, smooth, Some(tilt_on), Some(snap_on), accent);
+                        act = window_panel::show(ctx, &title, Some(handle_shown), attach, blocked, icon, linked, opacity, pinned, show_toolbar, smooth, Some(tilt_on), Some(snap_on), Some(crop_view), accent);
                         if let Some((_, h)) = hud.filter(|(i, _)| *i == k + WIN0) {
                             rsoverlay_ui::shell::paint_grab_hud(ctx, h, accent);
                         }
@@ -3235,15 +3331,49 @@ mod imp {
                     if let Some(r) = act.image_rect {
                         w.content_frac = (r.width() / w.panel.points.x).clamp(0.05, 1.0);
                     }
+                    // Crop mode: the panel resizes so the shown part keeps
+                    // its physical size (and the whole window, when editing,
+                    // the scale the crop had), never stretched.
+                    {
+                        let content = (w.panel.points.x, w.panel.points.y - window_panel::TOOLBAR_H - 6.0);
+                        let (fw, fh) = (handle_m.width, handle_m.height);
+                        let part = |c: &window_panel::CropRect| {
+                            let (cw, ch) = c.size_px(fw, fh);
+                            (cw as f32, ch as f32)
+                        };
+                        let whole = (fw as f32, fh as f32);
+                        if act.crop_start && !w.crop_edit {
+                            let width = crop_resized_width(w.panel.width_m, content, part(&w.crop), whole);
+                            w.panel.set_width(&overlay, width);
+                            w.crop_edit = true;
+                            w.aspect = Some(whole.0 / whole.1.max(1.0));
+                        }
+                        if let Some(c) = act.crop_set {
+                            w.crop = c;
+                        }
+                        if act.crop_reset {
+                            w.crop = window_panel::CropRect::FULL;
+                        }
+                        if act.crop_done && w.crop_edit {
+                            let width = crop_resized_width(w.panel.width_m, content, whole, part(&w.crop));
+                            w.panel.set_width(&overlay, width);
+                            w.crop_edit = false;
+                            let (cw, ch) = part(&w.crop);
+                            w.aspect = Some(cw / ch.max(1.0));
+                            info!("window {}: crop {:?} → {:.2} m wide", w.seq, w.crop.to_array(), w.panel.width_m);
+                        }
+                    }
                     // The laser is the real mouse on this window: moves,
                     // separate down/up (drag, select, hold), right/middle
                     // via the click modifiers, stick → wheel.
-                    if let (Some(rect), Some(inj), Some(geom), false) = (act.image_rect, injector.as_ref(), mirror.geom(), blocked) {
-                        let (cw, ch) = (handle_m.width as f32, handle_m.height as f32);
+                    if let (Some(rect), Some(inj), Some(geom), false) = (act.image_rect, injector.as_ref(), mirror.geom(), blocked || w.crop_edit) {
+                        // Panel point → the crop's own (u, v) → pixel of the
+                        // whole real window (the one place the crop is undone).
+                        let (crop, full) = (w.crop, handle_m);
                         let to_px = |p: egui::Pos2| {
                             let u = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
                             let v = ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
-                            ((u * cw) as i32, (v * ch) as i32)
+                            crop.to_source_px((u, v), full.width, full.height)
                         };
                         for ev in &events {
                             match ev {
@@ -3362,7 +3492,7 @@ mod imp {
                 // Readable size: widen (or shrink) the panel so the text
                 // is legible from where you are (see vr_logic).
                 if act.readable {
-                    let src = w.mirror.as_ref().map(|m| m.handle().width);
+                    let src = w.shown_handle().map(|h| h.width);
                     let head = hmd.as_ref().map(to_affine);
                     if let (Some(src), Some(ppr), Some(h)) = (src, px_per_rad, head) {
                         let p = win_world(w, hmd.as_ref(), &controllers);
@@ -3463,6 +3593,7 @@ mod imp {
             if let Some(action) = dev_view.layout_request.take() {
                 use rsoverlay_ui::layouts_page::LayoutAction;
                 match action {
+                    LayoutAction::Dj => dev_view.dj_request = true,
                     LayoutAction::Save(i) => {
                         let kbp = kb.visible.then_some(kb_pose).flatten().map(|p| (p, kb.width_m));
                         let layout = capture_layout(&wins, kbp);
@@ -3541,6 +3672,9 @@ mod imp {
                             w.pinned = p.pinned;
                             w.smooth = p.smooth;
                             w.no_snap = p.no_snap;
+                            if let Some(c) = p.crop {
+                                w.crop = window_panel::CropRect::from_array(c);
+                            }
                             // The real window goes back to its saved spot;
                             // the panel keeps the saved width meanwhile.
                             if let (Some(d), Some(hwnd)) = (p.desktop, w.mirror.as_ref().and_then(|m| m.window_hwnd())) {

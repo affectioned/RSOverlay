@@ -473,6 +473,10 @@ pub struct DevView {
     pub layouts: rsoverlay_core::layouts::Layouts,
     /// Layout slot action requested from the Layouts page.
     pub layout_request: Option<crate::layouts_page::LayoutAction>,
+    /// What the built-in DJ layout last said (set by the app).
+    pub dj_note: Option<String>,
+    /// The Layouts page asked for the DJ layout (the app clears it).
+    pub dj_request: bool,
     /// Layout slot selected on the wrist toolbar.
     pub wrist_slot: usize,
     /// Media theme: accent follows the album art while something plays.
@@ -624,6 +628,8 @@ impl Default for DevView {
             search: crate::shell::SearchState::default(),
             layouts: Default::default(),
             layout_request: None,
+            dj_note: None,
+            dj_request: false,
             wrist_slot: 0,
             media_theme: true,
             art: None,
@@ -1603,7 +1609,7 @@ impl DevView {
                 ui.checkbox(&mut self.restore_session, "Restore last session")
                     .on_hover_text("Reopen the windows and widgets you had open when VR last closed. A ★ startup slot takes precedence.");
                 ui.add_space(6.0);
-                if let Some(a) = crate::layouts_page::page(ui, &self.layouts, self.dock_layout, accent) {
+                if let Some(a) = crate::layouts_page::page(ui, &self.layouts, self.dock_layout, self.dj_note.as_deref(), accent) {
                     self.layout_request = Some(a);
                 }
             }

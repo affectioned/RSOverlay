@@ -53,6 +53,8 @@ fn static_entries() -> Vec<Entry> {
         card("Run as administrator", "Settings › Administrator", "uac admin elevated permissions", Settings, "Administrator"),
         card("Reset all settings", "Settings › Reset", "defaults factory restore", Settings, "Reset"),
         card("Reset all bindings", "Settings › Reset", "defaults factory restore forget xsoverlay imported gamepad chords mic discord key", Settings, "Reset"),
+        card("DJ layout", "Layouts", "dj rekordbox serato decks turntable mixer waveform pioneer alphatheta controller ddj music party", Layouts, "DJ layout"),
+        card("Crop a window", "Window toolbar", "crop region part waveform cut trim zoom portion window panel", Layouts, "DJ layout"),
         card("Wrist toolbar buttons", "Settings › Wrist toolbar", "customize customise wrist buttons", Settings, "Wrist toolbar"),
         card("Media theme", "Settings › Wrist toolbar", "album art colour color accent", Settings, "Wrist toolbar"),
         card("Steady pointer", "Settings › Accessibility", "shaky hands tremor jitter smoothing steady laser cursor smoothing", Settings, "Accessibility"),
@@ -183,11 +185,27 @@ mod tests {
             if let Target::Card(_, cap) = e.target {
                 assert!(
                     ["Appearance", "Night light", "VR", "VR panels", "Keyboard", "Gamepad", "Updates", "Import from XSOverlay", "Help", "Pointer", "Window input", "Wrist look", "Wrist toolbar", "Accessibility", "Administrator", "Reset", "Placement", "RSOverlay performance",
-                        "Volume", "Microphone", "Now playing", "VRChat chatbox", "Macros", "Notifications", "Battery", "PC performance"]
+                        "Volume", "Microphone", "Now playing", "VRChat chatbox", "Macros", "Notifications", "Battery", "PC performance", "DJ layout"]
                         .contains(&cap),
                     "{cap}"
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod dj_tests {
+    use super::*;
+
+    #[test]
+    fn the_dj_layout_is_found_by_its_apps_and_words() {
+        let idx = index(&[], false);
+        for q in ["dj", "rekordbox", "serato", "decks", "waveform"] {
+            let hits: Vec<_> = search(&idx, q, 5).into_iter().map(|e| e.title.as_str()).collect();
+            assert!(hits.contains(&"DJ layout"), "{q}: {hits:?}");
+        }
+        let e = search(&idx, "rekordbox", 1)[0];
+        assert_eq!(e.target, Target::Card(Page::Layouts, crate::layouts_page::DJ_CAPTION));
     }
 }

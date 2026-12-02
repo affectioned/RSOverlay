@@ -50,6 +50,10 @@ pub struct LayoutPanel {
     /// the layout puts it back there at that size.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desktop: Option<DesktopPlace>,
+    /// Cropped to part of the window: `[u0, v0, u1, v1]`, normalised
+    /// across the whole capture. Absent = the whole window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop: Option<[f32; 4]>,
 }
 
 /// A real window's spot on the desktop: its restored (not maximised)
@@ -169,6 +173,7 @@ mod tests {
                 title: "Notes".into(),
                 width: 0.6,
                 desktop: Some(DesktopPlace { x: -1900, y: 40, w: 1280, h: 720, maximized: true }),
+                crop: Some([0.1, 0.55, 0.9, 0.95]),
                 ..Default::default()
             }],
             keyboard: Some(KeyboardPose { pose: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, -0.5]], width: 0.75 }),
@@ -196,6 +201,21 @@ width = 0.9
         assert_eq!(p.opacity, None);
         assert_eq!(p.group, None);
         assert_eq!(p.desktop, None);
+        assert_eq!(p.crop, None);
+    }
+
+    #[test]
+    fn crop_survives_a_layout_round_trip_and_stays_out_of_uncropped_panels() {
+        let panel = |crop| LayoutPanel { kind: "window".into(), title: "rekordbox".into(), width: 1.5, crop, ..Default::default() };
+        let layout = Layout { name: "DJ".into(), panels: vec![panel(Some([0.0, 0.4, 1.0, 0.8])), panel(None)], ..Default::default() };
+        let text = toml::to_string_pretty(&Layouts { slots: [("0".to_string(), layout.clone())].into(), ..Default::default() }).unwrap();
+        assert_eq!(text.matches("crop").count(), 1, "{text}");
+        let back: Layouts = toml::from_str(&text).unwrap();
+        assert_eq!(back.slot(0), Some(&layout));
+        // The same panel list is the same arrangement only with the same crop.
+        let mut other = layout.clone();
+        other.panels[0].crop = Some([0.0, 0.4, 1.0, 0.9]);
+        assert!(!layout.same_arrangement(&other));
     }
 
     #[test]

@@ -118,6 +118,7 @@ Last reviewed: M77 (2026-11-26).
 - RSOverlay's own footprint measured live (Settings › RSOverlay performance)
 - Window edge docking into walls that move together (M61)
 - All monitors arc and Big screen (M75); resize real windows from VR (M74)
+- DJ layout (rekordbox / Serato DJ placed wide at deck height) and Crop a window to a region, saved with layouts
 - Now-playing → VRChat chatbox bridge (M28), chatbox composer (M8)
 - Macro / StreamDeck grid (M30)
 - VR preview: every panel in 3D on the desktop (M60)

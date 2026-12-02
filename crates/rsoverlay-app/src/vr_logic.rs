@@ -894,6 +894,54 @@ pub(crate) fn kept_width(width_m: f32, content: (f32, f32), old: f32, new: f32, 
     width_m * k
 }
 
+/// Panel width after the shown part of its capture changes from `old`
+/// to `new` pixels (width, height) — a crop applied, edited or reset —
+/// so each source pixel keeps the metres it had: cropping makes the part
+/// as big as it was, never stretched, and the whole window shows at the
+/// scale of the crop. `content`: the box the capture is fitted into,
+/// panel points.
+pub(crate) fn crop_resized_width(width_m: f32, content: (f32, f32), old: (f32, f32), new: (f32, f32)) -> f32 {
+    let fit = |d: (f32, f32)| rsoverlay_ui::window_panel::fit((d.0 / d.1.max(1.0)).max(0.01), content.0, content.1);
+    let (o, n) = (fit(old), fit(new));
+    width_m * (o.0 / n.0.max(1e-3)) * (new.0.max(1.0) / old.0.max(1.0))
+}
+
+/// The DJ layout: the main window is this wide (metres), this far out,
+/// its centre this far below the eyes, tilted back toward the eyes by
+/// this much (a screen on a desk you look down at).
+pub(crate) const DJ_MAIN_WIDTH_M: f32 = 1.5;
+pub(crate) const DJ_DISTANCE_M: f32 = 0.9;
+pub(crate) const DJ_DROP_M: f32 = -0.6;
+pub(crate) const DJ_TILT_DEG: f32 = 30.0;
+/// The second window (rekordbox's browser): width, and the gap to the main one.
+pub(crate) const DJ_SIDE_WIDTH_M: f32 = 0.8;
+pub(crate) const DJ_SIDE_GAP_M: f32 = 0.05;
+
+/// A panel on a circle of `dist` around `eye`, `yaw` radians right of the
+/// flat forward `fwd`, centred `drop` above the eyes (negative = below),
+/// facing back at the wearer and leaning its top away by `tilt` radians
+/// (the panel's face turns up toward the eyes).
+pub(crate) fn desk_pose(eye: Vec3A, fwd: Vec3A, yaw: f32, dist: f32, drop: f32, tilt: f32) -> Affine3A {
+    let fwd = Vec3A::new(fwd.x, 0.0, fwd.z).try_normalize().unwrap_or(Vec3A::NEG_Z);
+    let dir = Vec3A::from(glam::Quat::from_rotation_y(-yaw) * glam::Vec3::from(fwd));
+    let pos = eye + dir * dist + Vec3A::new(0.0, drop, 0.0);
+    let z = -dir;
+    let x = Vec3A::Y.cross(z).try_normalize().unwrap_or(Vec3A::X);
+    let (sin, cos) = tilt.sin_cos();
+    Affine3A::from_cols(x, Vec3A::Y * cos - z * sin, z * cos + Vec3A::Y * sin, pos)
+}
+
+/// (main, side) poses of the DJ layout for a wearer at `eye` looking
+/// along `fwd`: the main window ahead, the second beside it on the right,
+/// edge to edge on the same circle.
+pub(crate) fn dj_poses(eye: Vec3A, fwd: Vec3A) -> (Affine3A, Affine3A) {
+    let tilt = DJ_TILT_DEG.to_radians();
+    let main = desk_pose(eye, fwd, 0.0, DJ_DISTANCE_M, DJ_DROP_M, tilt);
+    let along = (DJ_MAIN_WIDTH_M + DJ_SIDE_WIDTH_M) / 2.0 + DJ_SIDE_GAP_M;
+    let side = desk_pose(eye, fwd, (along / DJ_DISTANCE_M).min(1.4), DJ_DISTANCE_M, DJ_DROP_M, tilt);
+    (main, side)
+}
+
 /// `dist_m`: the content (`content_frac` of the panel's width) spans
 /// src_px / ([`READ_RATIO`] x headset px per radian), at most
 /// [`READ_MAX_ANGLE`]. Returns (width m, capped).
@@ -1911,5 +1959,69 @@ mod glide_tests {
         assert!(done && (w - 1.5).abs() < 1e-6 && (p.translation - to.translation).length() < 1e-5);
         // Before it starts it holds the start.
         assert!((g.at(5.0).1 - 0.75).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use super::*;
+
+    /// Metres one source pixel spans across a panel `width_m` wide that
+    /// fits a `px` capture into `content` points.
+    fn metres_per_px(width_m: f32, content: (f32, f32), px: (f32, f32)) -> f32 {
+        let (drawn_w, _) = rsoverlay_ui::window_panel::fit(px.0 / px.1, content.0, content.1);
+        width_m * drawn_w / content.0 / px.0
+    }
+
+    #[test]
+    fn a_crop_keeps_the_size_of_what_it_shows() {
+        let content = (1280.0, 742.0);
+        let whole = (1920.0, 1080.0);
+        // A wide strip (the waveforms), a tall one, and a tiny one.
+        for part in [(1920.0, 270.0), (480.0, 1080.0), (192.0, 108.0), (1920.0, 1080.0)] {
+            let w = crop_resized_width(0.9, content, whole, part);
+            let (before, after) = (metres_per_px(0.9, content, whole), metres_per_px(w, content, part));
+            assert!((before - after).abs() / before < 1e-4, "{part:?}: {before} vs {after}");
+        }
+    }
+
+    #[test]
+    fn entering_and_leaving_crop_mode_round_trips_the_width() {
+        let content = (1280.0, 742.0);
+        let (whole, part) = ((2560.0, 1440.0), (1100.0, 300.0));
+        let in_edit = crop_resized_width(1.4, content, part, whole);
+        let back = crop_resized_width(in_edit, content, whole, part);
+        assert!((back - 1.4).abs() < 1e-4, "{back}");
+        assert_eq!(crop_resized_width(0.9, content, whole, whole), 0.9);
+    }
+
+    #[test]
+    fn the_dj_desk_faces_you_tilted_and_the_second_window_sits_to_the_right() {
+        let eye = Vec3A::new(0.5, 1.6, -0.3);
+        let (main, side) = dj_poses(eye, Vec3A::new(0.0, 0.0, -1.0));
+        // Ahead, below the eyes, at the reading distance.
+        let p = main.translation;
+        assert!((p.x - 0.5).abs() < 1e-5 && (p.y - (1.6 + DJ_DROP_M)).abs() < 1e-5 && (p.z - (-0.3 - DJ_DISTANCE_M)).abs() < 1e-5, "{p:?}");
+        // Its face points back at you and up: tilted, not upright, not flat.
+        let n = main.matrix3.z_axis;
+        assert!(n.z > 0.5 && n.y > 0.3, "{n:?}");
+        assert!((n.y - DJ_TILT_DEG.to_radians().sin()).abs() < 1e-5);
+        // Right-handed and orthonormal (no mirrored panel).
+        let (x, y, z) = (main.matrix3.x_axis, main.matrix3.y_axis, main.matrix3.z_axis);
+        assert!((x.cross(y) - z).length() < 1e-5 && x.dot(y).abs() < 1e-5 && (y.length() - 1.0).abs() < 1e-5);
+        // The second window: to the right, same height and distance.
+        assert!(side.translation.x > p.x + 0.8, "{:?}", side.translation);
+        assert!((side.translation.y - p.y).abs() < 1e-5);
+        let d = |a: Vec3A| ((a.x - eye.x).powi(2) + (a.z - eye.z).powi(2)).sqrt();
+        assert!((d(side.translation) - DJ_DISTANCE_M).abs() < 1e-4);
+        // It also looks back at you.
+        assert!(side.matrix3.z_axis.dot(Vec3A::new(eye.x - side.translation.x, 0.0, eye.z - side.translation.z).normalize()) > 0.8);
+    }
+
+    #[test]
+    fn the_dj_desk_follows_where_you_look() {
+        // Facing +X: the desk is ahead of you there, not at -Z.
+        let (main, _) = dj_poses(Vec3A::new(0.0, 1.6, 0.0), Vec3A::new(1.0, 0.0, 0.0));
+        assert!((main.translation.x - DJ_DISTANCE_M).abs() < 1e-5 && main.translation.z.abs() < 1e-5);
     }
 }

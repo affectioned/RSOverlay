@@ -2,6 +2,8 @@
 
 pub mod bindings;
 pub mod config;
+pub mod crop;
+pub mod dj;
 pub mod kbfav;
 pub mod layouts;
 pub mod panel;

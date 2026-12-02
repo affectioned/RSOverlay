@@ -36,6 +36,11 @@ dropped frames on, made-up numbers) and `keyboard-favs` (the keyboard with
 its favourites list open). The expanded wrist and the dashboard's PC
 performance card show the same made-up session numbers.
 
+Extra scenes for window cropping (not in the store set): `crop` (the
+editor cropped to a band of itself, shown big with its toolbar's lit Crop
+button) and `crop-edit` (crop mode: the whole window with the crop
+outlined, Reset / Done in the bar).
+
 Extra scenes for the first-run tutorial (not in the store set): `tutorial-1`
 to `tutorial-6`, the card on that step with what the step is about around it
 (a window, the wrist, the keyboard, the dashboard). The laser rests on Next.

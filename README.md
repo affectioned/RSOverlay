@@ -142,6 +142,14 @@ SteamVR. There are no release downloads yet: build it from source
   restored. A layout also puts the real windows back where they were on
   your desktop, at the same size
 - Resolution setting for sharp text on high-resolution headsets
+- DJ layout: Layouts › DJ layout floats a running rekordbox or Serato DJ
+  wide (1.5 m) and tilted at deck height in front of you, with its second
+  window (rekordbox's undocked browser) beside it. Start the app first
+- Crop a window: the **Crop** button on a window's toolbar shows the whole
+  window; drag a rectangle with the laser and press Done. The panel then
+  shows only that part, at its real size and proportions, and clicks land
+  on the right spot of the real window. The crop is saved with layouts and
+  your last session. Draw it once on the DJ window, then save the layout
 
 **Wrist toolbar**
 - A smartwatch on your wrist: pick what it shows (clock, media, batteries,
