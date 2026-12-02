@@ -19,6 +19,7 @@ pub mod locale;
 pub mod macros;
 pub mod media;
 pub mod motion;
+pub mod mpris;
 pub mod nightlight;
 pub mod now_playing;
 pub mod platform;

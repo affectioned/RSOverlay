@@ -25,6 +25,7 @@ mod preview;
 mod preview_dev;
 mod preview_mock;
 mod preview_vr;
+mod selftest;
 mod snapshot;
 mod vr;
 mod vr_logic;
@@ -64,6 +65,12 @@ struct Args {
     /// looks around. No HMD required.
     #[arg(long, conflicts_with_all = ["preview", "vr"])]
     vr_preview: bool,
+
+    /// Linux: print what the audio (pactl), Now playing (MPRIS) and typing
+    /// (uinput) backends see and exit. `--linux-selftest type "hello"`
+    /// also types the text through the virtual keyboard after a second.
+    #[arg(long, num_args = 0.., value_name = "type TEXT", conflicts_with_all = ["preview", "vr", "vr_preview"])]
+    linux_selftest: Option<Vec<String>>,
 
     /// Notification server bind address.
     #[arg(long, default_value = "127.0.0.1:42069")]
@@ -389,6 +396,9 @@ fn main() -> Result<()> {
 fn run_main() -> Result<()> {
 
     let args = Args::parse();
+    if let Some(a) = &args.linux_selftest {
+        return selftest::run(a);
+    }
     // Restarted by the updater: let the old copy close first (two copies
     // would fight over SteamVR's overlay keys), then drop its old exe.
     if let Some(pid) = args.after_update {

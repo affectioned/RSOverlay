@@ -2287,6 +2287,10 @@ fn keyboard_card(ui: &mut egui::Ui, kb: &mut KeyboardPrefs, favs: &mut rsoverlay
         ui.set_width(ui.available_width());
         card_header(ui, icons::KEYBOARD, "Keyboard", accent);
         ui.add_space(6.0);
+        if let Some(why) = typing_unavailable(ui) {
+            ui.label(theme::body_muted(&why));
+            ui.add_space(4.0);
+        }
         ui.horizontal(|ui| {
             ui.label(theme::body_muted("Opacity"));
             crate::theme::fit_slider(ui);
@@ -2331,6 +2335,20 @@ fn keyboard_card(ui: &mut egui::Ui, kb: &mut KeyboardPrefs, favs: &mut rsoverlay
         ui.add_space(8.0);
         voice_typing(ui, kb);
     });
+}
+
+/// Why the VR keyboard can't type into other apps (Linux: /dev/uinput),
+/// re-checked every few seconds rather than every frame.
+fn typing_unavailable(ui: &egui::Ui) -> Option<String> {
+    let id = egui::Id::new("typing-unavailable");
+    let now = ui.input(|i| i.time);
+    let (at, msg): (f64, Option<String>) = ui.data(|d| d.get_temp(id)).unwrap_or((f64::NEG_INFINITY, None));
+    if now - at < 5.0 {
+        return msg;
+    }
+    let msg = rsoverlay_input::typing_unavailable();
+    ui.data_mut(|d| d.insert_temp(id, (now, msg.clone())));
+    msg
 }
 
 /// Settings › Keyboard: the saved favourites (saved and switched with the
@@ -2442,12 +2460,15 @@ fn microphone_card(ui: &mut egui::Ui, cfg: &mut rsoverlay_core::config::MicCfg, 
         ui.set_width(ui.available_width());
         card_header(ui, icons::MIC, "Microphone", accent);
         ui.add_space(6.0);
-        if !crate::platform::AUDIO {
-            ui.label(theme::body_muted(&crate::platform::not_available_text("Microphone mute")));
-            ui.label(theme::body_muted("Windows only for now."));
+        if !crate::platform::audio() {
+            ui.label(theme::body_muted(&crate::platform::audio_missing_text("Microphone mute")));
             return;
         }
-        ui.label(theme::body_muted("Mutes your Windows microphone itself, so Discord, VRChat and every other app go silent at once."));
+        ui.label(theme::body_muted(if cfg!(windows) {
+            "Mutes your Windows microphone itself, so Discord, VRChat and every other app go silent at once."
+        } else {
+            "Mutes your system microphone itself, so Discord, VRChat and every other app go silent at once."
+        }));
         ui.horizontal_wrapped(|ui| {
             ui.label(theme::body_muted("Mode"));
             for (m, tip) in [
@@ -3492,13 +3513,13 @@ mod search_integration_tests {
             let _ = ctx.run(input, |c| dev.ui_with(c, None));
         };
         frame(&mut dev);
-        // Administrator lives in the collapsed Advanced section.
-        dev.apply_search(&ctx, Target::Card(Page::Settings, "Administrator"));
+        // Placement lives in the collapsed Advanced section (on every platform).
+        dev.apply_search(&ctx, Target::Card(Page::Settings, "Placement"));
         for _ in 0..3 {
             frame(&mut dev);
         }
         let h = ctx.data(|d| d.get_temp::<(String, f64, bool)>(egui::Id::new("rso-highlight")));
-        assert_eq!(h.map(|(c, _, scrolled)| (c, scrolled)), Some(("Administrator".to_string(), true)), "card was drawn and scrolled to");
+        assert_eq!(h.map(|(c, _, scrolled)| (c, scrolled)), Some(("Placement".to_string(), true)), "card was drawn and scrolled to");
     }
 }
 

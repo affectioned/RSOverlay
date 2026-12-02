@@ -32,3 +32,8 @@ windows = { workspace = true, features = [
     "Win32_Globalization",
     "Win32_System_SystemServices",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# MPRIS "Now playing" over the D-Bus session bus (blocking API, on the
+# media worker thread).
+zbus = "5"

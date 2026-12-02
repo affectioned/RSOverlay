@@ -61,7 +61,7 @@ impl VolumeCard {
             });
             ui.add_space(6.0);
             let Some(master) = snap.master else {
-                let msg = if crate::platform::AUDIO { "no audio output device".to_string() } else { crate::platform::not_available_text("The volume mixer") };
+                let msg = if crate::platform::audio() { "no audio output device".to_string() } else { crate::platform::audio_missing_text("The volume mixer") };
                 ui.label(theme::body_muted(&msg));
                 return;
             };

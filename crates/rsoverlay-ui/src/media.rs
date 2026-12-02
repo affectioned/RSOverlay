@@ -223,12 +223,15 @@ pub fn send(cmd: MediaCommand) -> bool {
     result.unwrap_or(false)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub use crate::mpris::{poll, send};
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 pub fn poll() -> Option<MediaInfo> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "linux")))]
 pub fn send(_cmd: MediaCommand) -> bool {
     false
 }
