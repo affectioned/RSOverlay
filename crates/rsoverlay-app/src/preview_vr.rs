@@ -278,6 +278,11 @@ impl Preset {
                 let c = CROP_DEMO;
                 let mut editor = window(MockApp::Editor, 0.0, 1.05, 1.60, crop_scene_width(c), Some((0.62, 0.42)));
                 editor.content = Content::CropWindow(MockApp::Editor, c, false);
+                // The panel takes the crop's shape: the toolbar sits right under the strip.
+                let crop = rsoverlay_core::crop::CropRect::from_array(c);
+                let h = crate::vr_logic::crop_panel_tex_h(crop.aspect_px(CROP_SRC.0, CROP_SRC.1), WIN.tex.0, WIN.tex.1, WIN.ppp, window_panel::TOOLBAR_H + 6.0);
+                editor.size = PanelSize { tex: (WIN.tex.0, h), ppp: WIN.ppp };
+                editor.laser = Some((0.62, 0.30));
                 vec![window(MockApp::Notes, -40.0, 1.15, 1.58, 0.56, None), editor]
             }
             Self::CropEdit => {

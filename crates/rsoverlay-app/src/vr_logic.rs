@@ -906,6 +906,23 @@ pub(crate) fn crop_resized_width(width_m: f32, content: (f32, f32), old: (f32, f
     width_m * (o.0 / n.0.max(1e-3)) * (new.0.max(1.0) / old.0.max(1.0))
 }
 
+/// Widest crop shape a panel follows (width over height): a 10:1 strip
+/// fits, anything wider is letterboxed inside a 12:1 panel.
+pub(crate) const CROP_MAX_ASPECT: f32 = 12.0;
+
+/// Texture height of a window panel showing a `aspect` (w/h) capture:
+/// the content box (panel width x this height minus the toolbar strip)
+/// takes the capture's shape, so a wide crop has no empty band between
+/// it and its toolbar. `full_h` is the ordinary panel's height, never
+/// exceeded: shapes at or below the ordinary content box's aspect (and
+/// every uncropped window) keep the ordinary panel. `ppp`: texels per
+/// point at the base size, `toolbar_pts`: the toolbar strip with its gap.
+pub(crate) fn crop_panel_tex_h(aspect: f32, width: u32, full_h: u32, ppp: f32, toolbar_pts: f32) -> u32 {
+    let a = if aspect.is_finite() { aspect.clamp(0.01, CROP_MAX_ASPECT) } else { 1.0 };
+    let h = width as f32 / a + toolbar_pts * ppp;
+    (h.round() as u32).clamp((toolbar_pts * 2.0 * ppp) as u32, full_h.max(1))
+}
+
 /// The DJ layout: the main window is this wide (metres), this far out,
 /// its centre this far below the eyes, tilted back toward the eyes by
 /// this much (a screen on a desk you look down at).
@@ -1965,6 +1982,34 @@ mod glide_tests {
 #[cfg(test)]
 mod crop_tests {
     use super::*;
+
+    #[test]
+    fn a_wide_crop_makes_a_panel_of_its_own_shape_plus_the_toolbar() {
+        let (w, full_h, ppp, bar) = (1920u32, 1200u32, 1.5f32, 58.0f32);
+        for aspect in [4.0f32, 6.0, 10.0] {
+            let h = crop_panel_tex_h(aspect, w, full_h, ppp, bar);
+            // Content box = everything above the toolbar strip.
+            let content_h = h as f32 - bar * ppp;
+            assert!((w as f32 / content_h - aspect).abs() / aspect < 0.01, "{aspect}: {h}");
+            assert!(h < full_h / 2, "{aspect}: panel is flat");
+        }
+        // A 10:1 strip is a usable panel, not a sliver: toolbar + strip.
+        assert!(crop_panel_tex_h(10.0, w, full_h, ppp, bar) > (bar * ppp) as u32 + 100);
+    }
+
+    #[test]
+    fn panel_shape_limits_and_the_ordinary_panel() {
+        let (w, full_h, ppp, bar) = (1920u32, 1200u32, 1.5f32, 58.0f32);
+        // Wider than the limit: stops at the limit.
+        assert_eq!(crop_panel_tex_h(40.0, w, full_h, ppp, bar), crop_panel_tex_h(CROP_MAX_ASPECT, w, full_h, ppp, bar));
+        // Squarer than the ordinary content box (1280 x 742): the ordinary panel.
+        for aspect in [1.7f32, 1.0, 0.4, f32::NAN] {
+            assert_eq!(crop_panel_tex_h(aspect, w, full_h, ppp, bar), full_h, "{aspect}");
+        }
+        // Panel stays in proportion with the accessibility text scale.
+        let big = crop_panel_tex_h(5.0, w, full_h, ppp * 1.5, bar);
+        assert!((big as f32 - (w as f32 / 5.0 + bar * ppp * 1.5)).abs() < 1.0);
+    }
 
     /// Metres one source pixel spans across a panel `width_m` wide that
     /// fits a `px` capture into `content` points.

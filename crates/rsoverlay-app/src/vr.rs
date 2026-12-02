@@ -329,6 +329,20 @@ mod imp {
             if (k - self.render_k).abs() < 1e-3 {
                 return;
             }
+            self.rebuild(gpu, k);
+        }
+
+        /// Change the panel's shape (a cropped window's panel follows the
+        /// crop): the base texture size, rebuilt at the current scale. The
+        /// points, hit size and overlay height all follow from the texture.
+        fn set_base_tex(&mut self, gpu: &GpuCtx, base: (u32, u32)) {
+            if base != self.base_tex {
+                self.base_tex = base;
+                self.rebuild(gpu, self.render_k);
+            }
+        }
+
+        fn rebuild(&mut self, gpu: &GpuCtx, k: f32) {
             let tex = ((self.base_tex.0 as f32 * k).round() as u32, (self.base_tex.1 as f32 * k).round() as u32);
             match build_shared_overlay_texture(gpu, tex.0, tex.1) {
                 Ok((t, view, raw)) => {
@@ -2598,6 +2612,22 @@ mod imp {
             for w in &mut wins {
                 w.panel.apply_scale(scale);
             }
+            // A cropped window's panel takes the crop's shape (a wide strip
+            // has its toolbar right under it); everything else is the
+            // ordinary panel. Small changes are ignored while a window is
+            // being resized.
+            for w in &mut wins {
+                let Some(h) = w.shown_handle() else { continue };
+                let want = if w.crop_edit || w.crop.is_full() {
+                    WIN_TEX.1
+                } else {
+                    crop_panel_tex_h(h.width as f32 / h.height.max(1) as f32, WIN_TEX.0, WIN_TEX.1, w.panel.base_ppp * w.panel.scale, window_panel::TOOLBAR_H + 6.0)
+                };
+                let cur = w.panel.base_tex.1;
+                if want != cur && (want == WIN_TEX.1 || cur == WIN_TEX.1 || want.abs_diff(cur) > 3) {
+                    w.panel.set_base_tex(&gpu, (WIN_TEX.0, want));
+                }
+            }
             // Size preservation: the capture changed shape (another window
             // shown here, or the window resized) → keep the chosen side.
             for (i, w) in wins.iter_mut().enumerate() {
@@ -2612,7 +2642,7 @@ mod imp {
                 }
                 match w.aspect {
                     Some(old) if (new / old - 1.0).abs() > 0.005 => {
-                        let content = (w.panel.points.x, w.panel.points.y - window_panel::TOOLBAR_H - 6.0);
+                        let content = (w.panel.points.x, w.panel.points.x * WIN_TEX.1 as f32 / WIN_TEX.0 as f32 - window_panel::TOOLBAR_H - 6.0);
                         let width = kept_width(w.panel.width_m, content, old, new, dev_view.vr_size_keep);
                         if (width - w.panel.width_m).abs() > 1e-4 {
                             info!("window {}: {:.2} → {:.2} aspect, {:?}: {:.2} → {:.2} m", w.seq, old, new, dev_view.vr_size_keep, w.panel.width_m, width);
@@ -3335,7 +3365,9 @@ mod imp {
                     // its physical size (and the whole window, when editing,
                     // the scale the crop had), never stretched.
                     {
-                        let content = (w.panel.points.x, w.panel.points.y - window_panel::TOOLBAR_H - 6.0);
+                        // The ordinary panel's content box (the cropped panel's
+                        // own shape is not what the widths are measured in).
+                        let content = (w.panel.points.x, w.panel.points.x * WIN_TEX.1 as f32 / WIN_TEX.0 as f32 - window_panel::TOOLBAR_H - 6.0);
                         let (fw, fh) = (handle_m.width, handle_m.height);
                         let part = |c: &window_panel::CropRect| {
                             let (cw, ch) = c.size_px(fw, fh);
