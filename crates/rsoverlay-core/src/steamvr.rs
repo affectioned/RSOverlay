@@ -121,6 +121,22 @@ fn split_icon_path<'a>(icon: &'a str, resource_root: &'a str) -> Option<(&'a str
     (ok_name && !rest.is_empty()).then_some((driver, rest))
 }
 
+/// Write `body` to `path` only if it differs, through a temporary file
+/// renamed into place; returns whether it wrote. SteamVR reads the action
+/// manifest and binding files as the app starts: rewriting them on every
+/// start raced that read, SteamVR got a half-written binding file ("Failed
+/// to read action binding config"), never retried, and the controls did
+/// nothing all session (tester, RSPlayspace on a streamed Steam Frame).
+pub fn write_if_changed(path: &Path, body: &[u8]) -> std::io::Result<bool> {
+    if std::fs::read(path).is_ok_and(|old| old == body) {
+        return Ok(false);
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, body)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(true)
+}
+
 /// A relative path with only normal components (no `..`, root or drive).
 fn safe_relative(rest: &str) -> Option<PathBuf> {
     // A drive letter ("C:") is a plain folder name on Linux, so it would
@@ -159,6 +175,19 @@ mod tests {
         assert_eq!(split_icon_path("{}/a.png", "x"), None);
         assert_eq!(split_icon_path("{..}/a.png", "x"), None);
         assert_eq!(split_icon_path("{a/b}/x.png", "x"), None);
+    }
+
+    #[test]
+    fn steamvr_files_are_left_alone_when_unchanged() {
+        let dir = std::env::temp_dir().join(format!("rso-wic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("bindings_test.json");
+        assert!(write_if_changed(&p, b"one").unwrap());
+        assert!(!write_if_changed(&p, b"one").unwrap(), "unchanged content was rewritten");
+        assert!(write_if_changed(&p, b"two").unwrap());
+        assert_eq!(std::fs::read(&p).unwrap(), b"two");
+        assert!(!p.with_extension("tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

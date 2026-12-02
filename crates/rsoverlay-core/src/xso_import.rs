@@ -759,39 +759,64 @@ pub fn imported_dir(steamvr_dir: &Path) -> PathBuf {
     steamvr_dir.join("imported")
 }
 
-/// Copy every `imported/bindings_<type>.json` over RSOverlay's binding
-/// file for that controller type and list new types in `actions.json`'s
-/// default bindings. Called each time the action manifest is written,
-/// after the shipped files.
-pub fn install_imported(steamvr_dir: &Path) {
-    let dir = imported_dir(steamvr_dir);
-    let Ok(rd) = std::fs::read_dir(&dir) else { return };
+/// The SteamVR input files as they should be on disk: RSOverlay's shipped
+/// `files` (actions.json + default bindings), with every
+/// `imported/bindings_<type>.json` replacing the default for its controller
+/// type and new types listed in `actions.json`'s default bindings. Worked
+/// out in memory so each file is written once, and only if it changed.
+pub fn steamvr_files(steamvr_dir: &Path, files: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = files.iter().map(|(n, b)| (n.to_string(), b.to_string())).collect();
     let mut types = Vec::new();
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let Some(t) = name.strip_prefix("bindings_").and_then(|n| n.strip_suffix(".json")) else { continue };
-        if !valid_type(t) {
-            continue;
-        }
-        let Some(text) = read_capped(&e.path()).filter(|t| serde_json::from_str::<Value>(t).is_ok()) else { continue };
-        if std::fs::write(steamvr_dir.join(&name), text).is_ok() {
+    if let Ok(rd) = std::fs::read_dir(imported_dir(steamvr_dir)) {
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(t) = name.strip_prefix("bindings_").and_then(|n| n.strip_suffix(".json")) else { continue };
+            if !valid_type(t) {
+                continue;
+            }
+            let Some(text) = read_capped(&e.path()).filter(|t| serde_json::from_str::<Value>(t).is_ok()) else { continue };
+            match out.iter_mut().find(|(n, _)| *n == name) {
+                Some(slot) => slot.1 = text,
+                None => out.push((name.clone(), text)),
+            }
             types.push(t.to_string());
         }
     }
-    let manifest = steamvr_dir.join("actions.json");
-    let Some(mut doc) = read_capped(&manifest).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
-    let Some(list) = doc.get_mut("default_bindings").and_then(Value::as_array_mut) else { return };
-    let mut changed = false;
-    for t in types {
-        if !list.iter().any(|d| d.get("controller_type").and_then(Value::as_str) == Some(&t)) {
-            list.push(json!({ "controller_type": t, "binding_url": format!("bindings_{t}.json") }));
-            changed = true;
+    if let Some(slot) = out.iter_mut().find(|(n, _)| n == "actions.json") {
+        if let Ok(mut doc) = serde_json::from_str::<Value>(&slot.1) {
+            if let Some(list) = doc.get_mut("default_bindings").and_then(Value::as_array_mut) {
+                let mut changed = false;
+                for t in types {
+                    if !list.iter().any(|d| d.get("controller_type").and_then(Value::as_str) == Some(&t)) {
+                        list.push(json!({ "controller_type": t, "binding_url": format!("bindings_{t}.json") }));
+                        changed = true;
+                    }
+                }
+                if changed {
+                    if let Ok(s) = serde_json::to_string_pretty(&doc) {
+                        slot.1 = s;
+                    }
+                }
+            }
         }
     }
-    if changed {
-        if let Ok(s) = serde_json::to_string_pretty(&doc) {
-            let _ = std::fs::write(&manifest, s);
-        }
+    out
+}
+
+/// Apply the imported bindings to the files already in `steamvr_dir`
+/// (right after an import, while RSOverlay runs): each imported binding
+/// over its type's file, new types listed in `actions.json`. Writes only
+/// what changes.
+pub fn install_imported(steamvr_dir: &Path) {
+    let current: Vec<(String, String)> = ["actions.json"]
+        .into_iter()
+        .filter_map(|n| read_capped(&steamvr_dir.join(n)).map(|t| (n.to_string(), t)))
+        .collect();
+    let refs: Vec<(&str, &str)> = current.iter().map(|(n, b)| (n.as_str(), b.as_str())).collect();
+    for (name, body) in steamvr_files(steamvr_dir, &refs) {
+        let _ = crate::steamvr::write_if_changed(&steamvr_dir.join(&name), body.as_bytes());
     }
 }
 

@@ -1106,7 +1106,7 @@ mod imp {
             Err(e) => return warn!("auto-launch: can't locate our exe: {e}"),
         };
         let path = dir.join("rsoverlay.vrmanifest");
-        if let Err(e) = std::fs::write(&path, app_manifest(&exe, actions)) {
+        if let Err(e) = rsoverlay_core::steamvr::write_if_changed(&path, app_manifest(&exe, actions).as_bytes()) {
             return warn!("auto-launch: writing {}: {e}", path.display());
         }
         match vr.register_app(&path, APP_KEY) {
@@ -1118,12 +1118,13 @@ mod imp {
 
     fn write_manifest(dir: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
         std::fs::create_dir_all(dir)?;
-        for (name, body) in MANIFEST {
-            std::fs::write(dir.join(name), body)?;
+        // Shipped files, with bindings imported from XSOverlay replacing the
+        // defaults of their controller type: worked out first, then each
+        // file written only if it changed (SteamVR reads them as we start).
+        for (name, body) in rsoverlay_core::xso_import::steamvr_files(dir, MANIFEST) {
+            rsoverlay_core::steamvr::write_if_changed(&dir.join(name), body.as_bytes())?;
         }
-        std::fs::write(dir.join("icon.png"), ICON)?;
-        // Bindings imported from XSOverlay replace the defaults of their controller type.
-        rsoverlay_core::xso_import::install_imported(dir);
+        rsoverlay_core::steamvr::write_if_changed(&dir.join("icon.png"), ICON)?;
         Ok(dir.join("actions.json"))
     }
 
