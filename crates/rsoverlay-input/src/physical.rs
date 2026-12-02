@@ -226,8 +226,9 @@ mod imp {
 mod imp {
     use super::{LabelMods, ScanKey};
     use anyhow::Result;
-    pub fn send_scan(_k: ScanKey, _down: bool) -> Result<()> {
-        anyhow::bail!("input injection only implemented on Windows")
+    /// Linux: a key on the uinput keyboard. Other platforms: nothing yet.
+    pub fn send_scan(k: ScanKey, down: bool) -> Result<()> {
+        crate::uinput::send_scan(k.scan, k.ext, down)
     }
     pub fn foreground_layout() -> isize {
         0
@@ -245,10 +246,15 @@ mod imp {
         String::new()
     }
     pub fn caps_lock_on() -> bool {
-        false
+        crate::uinput::caps_lock_on()
     }
-    pub fn key_label(_k: ScanKey, _m: LabelMods, _hkl: isize) -> Option<String> {
-        None
+    /// The keys are typed through a US layout, so that is what they say.
+    pub fn key_label(k: ScanKey, m: LabelMods, _hkl: isize) -> Option<String> {
+        if m.altgr {
+            return None;
+        }
+        let code = crate::evdev::scan_key(k.scan, k.ext)?;
+        crate::evdev::us_label(code, m.shift, m.caps)
     }
 }
 

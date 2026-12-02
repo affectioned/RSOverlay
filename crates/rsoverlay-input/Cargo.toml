@@ -26,3 +26,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     "Win32_System_Registry",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The uinput virtual keyboard: open + ioctl on /dev/uinput.
+libc = "0.2"

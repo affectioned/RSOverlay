@@ -3,8 +3,9 @@
 //! mirror's "forward click" affordance.
 //!
 //! Windows: `SendInput` in absolute mode against the virtual desktop.
-//! Other platforms: stub returning `Err` — Linux (uinput) and macOS (CGEvent)
-//! land in follow-up milestones.
+//! Linux: keyboard through a uinput virtual device (`uinput.rs`, US layout);
+//! the mouse is not injected (there is no desktop capture to aim at yet).
+//! Other platforms: stub returning `Err`.
 
 use anyhow::Result;
 
@@ -25,10 +26,13 @@ pub struct MonitorGeom {
 }
 
 pub mod elevation;
+pub mod evdev;
 pub mod gamepad;
 pub mod physical;
 pub mod shortcut;
 pub mod touch;
+#[cfg(not(windows))]
+pub mod uinput;
 
 pub use shortcut::Shortcut;
 
@@ -37,6 +41,13 @@ pub struct InputInjector;
 
 impl InputInjector {
     pub fn new() -> Result<Self> {
+        // The virtual keyboard has to exist a moment before the first key
+        // so the compositor has noticed it. Typing is optional: without
+        // /dev/uinput the keyboard UI still works (Settings says why).
+        #[cfg(target_os = "linux")]
+        if let Err(e) = uinput::open() {
+            tracing::warn!("input: no virtual keyboard: {e:#}");
+        }
         Ok(Self)
     }
 
@@ -162,8 +173,11 @@ fn send_shortcut_impl(s: &Shortcut) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn send_shortcut_impl(_s: &Shortcut) -> Result<()> {
-    anyhow::bail!("input injection only implemented on Windows")
+fn send_shortcut_impl(s: &Shortcut) -> Result<()> {
+    use crate::evdev::vk_key;
+    let key = vk_key(s.key.vk()).ok_or_else(|| anyhow::anyhow!("no Linux key for virtual key {:#x}", s.key.vk()))?;
+    let mods: Vec<u16> = s.mods.vks().filter_map(vk_key).collect();
+    uinput::tap_with(&mods, key, false)
 }
 
 #[cfg(windows)]
@@ -197,18 +211,20 @@ fn click_at_impl(_mon: &MonitorGeom, _px: i32, _py: i32, _btn: MouseButton) -> R
 }
 
 #[cfg(not(windows))]
-fn type_char_impl(_ch: char) -> Result<()> {
-    anyhow::bail!("input injection only implemented on Windows")
+fn type_char_impl(ch: char) -> Result<()> {
+    uinput::type_char(ch)
 }
 
 #[cfg(not(windows))]
-fn send_key_impl(_vk: VirtualKey) -> Result<()> {
-    anyhow::bail!("input injection only implemented on Windows")
+fn send_key_impl(vk: VirtualKey) -> Result<()> {
+    uinput::tap_with(&[], evdev::virtual_key(vk), false)
 }
 
 #[cfg(not(windows))]
-fn send_chord_impl(_mods: &[VirtualKey], _ch: char) -> Result<()> {
-    anyhow::bail!("input injection only implemented on Windows")
+fn send_chord_impl(mods: &[VirtualKey], ch: char) -> Result<()> {
+    let (key, _) = evdev::char_key(ch).ok_or_else(|| anyhow::anyhow!("send_chord: no key for {ch:?}"))?;
+    let mods: Vec<u16> = mods.iter().map(|&m| evdev::virtual_key(m)).collect();
+    uinput::tap_with(&mods, key, false)
 }
 
 #[cfg(windows)]
@@ -456,4 +472,19 @@ mod win {
             },
         }
     }
+}
+
+/// Why typing into other apps can't work right now, in words for Settings
+/// (`None` when it can, and always on Windows).
+pub fn typing_unavailable() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        uinput::access().err().map(|e| format!("Typing into apps needs access to /dev/uinput: {e}."))
+    }
+    #[cfg(all(not(windows), not(target_os = "linux")))]
+    {
+        Some("Typing into apps isn't available on this platform yet.".to_string())
+    }
+    #[cfg(windows)]
+    None
 }
