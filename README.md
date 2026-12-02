@@ -80,92 +80,28 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
 
 ## Linux (testers wanted)
 
-RSOverlay builds for Linux (x86-64 and arm64) and runs in VR on a Steam
-Frame (SteamOS, SteamVR running on the headset) or a Linux PC with
-SteamVR. Download `RSOverlay-<version>-linux-x64.tar.gz` (Linux PC) or
-`-linux-arm64.tar.gz` (Steam Frame) from the
-[releases](https://github.com/rsvr-apps/RSOverlay/releases) (test builds
-from v0.2.0-beta.15), unpack it, start SteamVR and run `./rsoverlay` once;
-[RSVR Setup](https://github.com/rsvr-apps/RSVR-Setup/releases) does this
-for you. Or build it from source
-(`cargo build --release -p rsoverlay-app --features pipewire,whisper-vulkan`;
-the features need `libpipewire-0.3-dev`, `libvulkan-dev`, `glslc`,
-`libclang-dev`, `cmake` and a C++ compiler; use `whisper` instead of
-`whisper-vulkan` for CPU-only voice typing without the Vulkan packages).
+Runs on a Linux PC with SteamVR and on the Steam Frame itself. Get it with
+[RSVR Setup](https://github.com/rsvr-apps/RSVR-Setup/releases), or download
+`-linux-x64` (PC) / `-linux-arm64` (Frame) from the
+[releases](https://github.com/rsvr-apps/RSOverlay/releases), unpack it,
+start SteamVR and run `./rsoverlay` once.
 
-- **Works:** the wrist toolbar, dashboard, settings and layouts, the VR
-  keyboard, clock / battery / session chips, notifications (the same local
-  HTTP / websocket server), VRChat OSC, Discord Rich Presence, SteamVR
-  controller bindings, and the updater (`-linux-x64` / `-linux-arm64`
-  release assets, checked against their SHA-256 file).
-- **Also works on Linux:** the volume mixer (master, per-app, output / input
-  switching) and mic mute / push-to-talk through `pactl` (PulseAudio or
-  PipeWire's pipewire-pulse); "Now playing" and its controls through MPRIS
-  on the D-Bus session bus; and the VR keyboard typing into the focused app
-  through a uinput virtual keyboard (US layout; needs write access to
-  `/dev/uinput`, Settings says when it is missing).
-- **Desktop and window capture on a Linux PC:** Desktop page › **Share a
-  screen or window…** opens your desktop's own picker (XDG desktop portal:
-  GNOME, KDE, wlroots with xdg-desktop-portal-wlr, X11 sessions too); what
-  you pick becomes a tile you open as a panel, and screens you shared come
-  back on the next start without asking again. Frames come over PipeWire
-  (needs `libpipewire-0.3` at run time): as DMA-BUFs imported straight
-  into Vulkan and drawn on the GPU, no CPU copy, when your driver and
-  compositor can do it (Vulkan 1.1 with `VK_EXT_image_drm_format_modifier`;
-  Mesa and recent NVIDIA drivers do), otherwise through shared memory with
-  one CPU copy per frame. The switch is automatic, also while running if
-  imports fail; the log says `capture path for ...`, `rsoverlay
-  --linux-selftest` lists what each GPU offers, and `RSOVERLAY_CAPTURE=shm`
-  forces shared memory. The laser moves and clicks the
-  real mouse through the portal's RemoteDesktop (a uinput absolute pointer
-  when the portal has none; that one only aims at shared screens), crop
-  included. A shared window stops when it closes. Not on the Steam Frame
-  itself (no desktop portal under gamescope): the Desktop page says so.
-- **Moving and resizing the real window from VR** (the window menu's
-  *Resize the real window* sizes, and layouts putting windows back):
-  *X11 sessions* work through the window manager (EWMH), for windows picked
-  from the open-windows list. *KDE Plasma on Wayland* works through a small
-  KWin script over D-Bus for windows you shared through the portal (it
-  finds the window by its size, so two windows of the same size can't be
-  told apart; sizes only, layouts don't restore positions there).
-  *GNOME on Wayland and other compositors* give apps no way to do this: the
-  window menu says so instead of offering sizes.
-- **No portal on an X11 session** (a minimal window manager without
-  xdg-desktop-portal): the Desktop page lists the open windows and screens
-  by itself, captured straight from the X server (XComposite per window,
-  MIT-SHM, XDamage; needs no extra library) and the laser clicks through
-  XTest. Windows are listed on every X11 session; the screens only when the
-  portal is missing (with a portal, *Share a screen or window…* stays the
-  way in). Needs a 24-bit-colour X server with the Composite extension.
-- **Desktop notifications:** Settings › Notifications › *Show my desktop's
-  notifications in VR* (off by default) relays what apps show through
-  `org.freedesktop.Notifications` as toasts, with the same per-app mute and
-  sounds. Your desktop keeps showing them too.
-- **Voice typing** (the keyboard's mic button) records with `parec` and
-  recognises with whisper.cpp, on the GPU through Vulkan (NVIDIA, AMD,
-  Intel; builds with `--features whisper-vulkan`, which the x64 release
-  build has) like on Windows, or the CPU (Settings › Voice typing › Run on, and
-  the automatic fall-back; builds with `--features whisper`, which is what
-  the arm64 release has for now). The speech model downloads on first
-  use.
-- **GPU load / video memory** in the PC performance chips: AMD through
-  amdgpu's sysfs, NVIDIA through NVML (loaded at run time); Intel shows
-  nothing.
-- **Check the backends over SSH:** `rsoverlay --linux-selftest` prints what
-  the audio, MPRIS, uinput, portal, DMA-BUF capture, microphone and GPU
-  backends see;
-  `rsoverlay --linux-selftest type "hello"` also types the text through the
-  virtual keyboard after a second.
-- **On the Frame:** start SteamVR first; it starts RSOverlay by itself once
-  RSOverlay has run once (the manifest is written to
-  `~/.config/RSOverlay/steamvr/`). Under gamescope RSOverlay never opens a
-  desktop window (it would become a second dashboard tab). Settings and
-  logs live in `~/.config/RSOverlay/`.
-- **With RSPlayspace:** RSOverlay keeps its windows in place while
-  [RSPlayspace](https://github.com/rsvr-apps/RSPlayspace) pauses your offset
-  for the SteamVR dashboard (the Frame only previews the offset, so
-  without this every window would jump when the dashboard opens or
-  closes).
+- **Works like on Windows:** wrist, dashboard, layouts, keyboard (needs
+  access to `/dev/uinput`), volume and mic mute, Now playing, notifications,
+  VRChat chatbox, voice typing, updates.
+- **Capture (Linux PC):** Desktop › *Share a screen or window…* uses your
+  desktop's share picker; on X11 your windows are also listed directly.
+- **Resize real windows from VR:** X11 and KDE Plasma. GNOME on Wayland
+  doesn't allow it.
+- **Steam Frame:** no capture (no desktop on the headset); everything else
+  works.
+- **Something wrong?** Attach the output of `./rsoverlay --linux-selftest`
+  to your report.
+
+Build from source:
+`cargo build --release -p rsoverlay-app --features pipewire,whisper-vulkan`
+(needs `libpipewire-0.3-dev`, `libvulkan-dev`, `glslc`, `libclang-dev`,
+`cmake`, a C++ compiler).
 
 ## All features
 
