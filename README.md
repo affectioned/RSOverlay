@@ -79,12 +79,16 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
 
 RSOverlay builds for Linux (x86-64 and arm64) and runs in VR on a Steam
 Frame (SteamOS, SteamVR running on the headset) or a Linux PC with
-SteamVR. There are no release downloads yet: build it from source
+SteamVR. Download `RSOverlay-<version>-linux-x64.tar.gz` (Linux PC) or
+`-linux-arm64.tar.gz` (Steam Frame) from the
+[releases](https://github.com/rsvr-apps/RSOverlay/releases) (test builds
+from v0.2.0-beta.15), unpack it, start SteamVR and run `./rsoverlay` once;
+[RSVR Setup](https://github.com/rsvr-apps/RSVR-Setup/releases) does this
+for you. Or build it from source
 (`cargo build --release -p rsoverlay-app --features pipewire,whisper-vulkan`;
 the features need `libpipewire-0.3-dev`, `libvulkan-dev`, `glslc`,
 `libclang-dev`, `cmake` and a C++ compiler; use `whisper` instead of
-`whisper-vulkan` for CPU-only voice typing without the Vulkan packages), or
-ask in an issue.
+`whisper-vulkan` for CPU-only voice typing without the Vulkan packages).
 
 - **Works:** the wrist toolbar, dashboard, settings and layouts, the VR
   keyboard, clock / battery / session chips, notifications (the same local
