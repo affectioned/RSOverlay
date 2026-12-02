@@ -23,7 +23,12 @@ use pipewire as pw;
 use pw::properties::properties;
 use pw::spa;
 use pw::spa::buffer::DataType;
-use pw::spa::param::video::{VideoFlags, VideoFormat, VideoInfoRaw};
+use pw::spa::param::video::{VideoFormat, VideoInfoRaw};
+
+/// `SPA_VIDEO_FLAG_MODIFIER` (spa/param/video/raw.h): the negotiated
+/// format carries a DRM modifier. The `pipewire` crate only names it behind
+/// its `v0_3_65` feature, which would raise the libpipewire needed to build.
+const VIDEO_FLAG_MODIFIER: u32 = 1 << 2;
 use pw::spa::pod::Pod;
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -239,7 +244,7 @@ pub fn run(fd: OwnedFd, node: u32, slot: Arc<FrameSlot>, stop: Arc<AtomicBool>, 
             if st.format.parse(param).is_ok() {
                 let s = st.format.size();
                 let modifier = st.format.modifier();
-                st.dma_format = st.format.flags().contains(VideoFlags::MODIFIER) && modifier != dmabuf::DRM_FORMAT_MOD_INVALID;
+                st.dma_format = st.format.flags().bits() & VIDEO_FLAG_MODIFIER != 0 && modifier != dmabuf::DRM_FORMAT_MOD_INVALID;
                 tracing::info!("capture: stream is {}x{} {:?}, modifier {}", s.width, s.height, st.format.format(), if st.dma_format { format!("{modifier:#x}") } else { "none".into() });
                 if st.dma_format {
                     // Say we want DMA-BUFs for it, and nothing else.
