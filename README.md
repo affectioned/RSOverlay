@@ -80,9 +80,11 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
 RSOverlay builds for Linux (x86-64 and arm64) and runs in VR on a Steam
 Frame (SteamOS, SteamVR running on the headset) or a Linux PC with
 SteamVR. There are no release downloads yet: build it from source
-(`cargo build --release -p rsoverlay-app --features pipewire,whisper`; the
-features need `libpipewire-0.3-dev`, `libclang-dev`, `cmake` and a C++
-compiler), or ask in an issue.
+(`cargo build --release -p rsoverlay-app --features pipewire,whisper-vulkan`;
+the features need `libpipewire-0.3-dev`, `libvulkan-dev`, `glslc`,
+`libclang-dev`, `cmake` and a C++ compiler; use `whisper` instead of
+`whisper-vulkan` for CPU-only voice typing without the Vulkan packages), or
+ask in an issue.
 
 - **Works:** the wrist toolbar, dashboard, settings and layouts, the VR
   keyboard, clock / battery / session chips, notifications (the same local
@@ -100,7 +102,14 @@ compiler), or ask in an issue.
   GNOME, KDE, wlroots with xdg-desktop-portal-wlr, X11 sessions too); what
   you pick becomes a tile you open as a panel, and screens you shared come
   back on the next start without asking again. Frames come over PipeWire
-  (needs `libpipewire-0.3` at run time). The laser moves and clicks the
+  (needs `libpipewire-0.3` at run time): as DMA-BUFs imported straight
+  into Vulkan and drawn on the GPU, no CPU copy, when your driver and
+  compositor can do it (Vulkan 1.1 with `VK_EXT_image_drm_format_modifier`;
+  Mesa and recent NVIDIA drivers do), otherwise through shared memory with
+  one CPU copy per frame. The switch is automatic, also while running if
+  imports fail; the log says `capture path for ...`, `rsoverlay
+  --linux-selftest` lists what each GPU offers, and `RSOVERLAY_CAPTURE=shm`
+  forces shared memory. The laser moves and clicks the
   real mouse through the portal's RemoteDesktop (a uinput absolute pointer
   when the portal has none; that one only aims at shared screens), crop
   included. A shared window stops when it closes. Not on the Steam Frame
@@ -126,14 +135,18 @@ compiler), or ask in an issue.
   `org.freedesktop.Notifications` as toasts, with the same per-app mute and
   sounds. Your desktop keeps showing them too.
 - **Voice typing** (the keyboard's mic button) records with `parec` and
-  recognises with whisper.cpp on the CPU (builds with `--features whisper`;
-  no Vulkan build on Linux, so no GPU). The speech model downloads on first
+  recognises with whisper.cpp, on the GPU through Vulkan (NVIDIA, AMD,
+  Intel; builds with `--features whisper-vulkan`, which the x64 release
+  build has) like on Windows, or the CPU (Settings › Voice typing › Run on, and
+  the automatic fall-back; builds with `--features whisper`, which is what
+  the arm64 release has for now). The speech model downloads on first
   use.
 - **GPU load / video memory** in the PC performance chips: AMD through
   amdgpu's sysfs, NVIDIA through NVML (loaded at run time); Intel shows
   nothing.
 - **Check the backends over SSH:** `rsoverlay --linux-selftest` prints what
-  the audio, MPRIS, uinput, portal, microphone and GPU backends see;
+  the audio, MPRIS, uinput, portal, DMA-BUF capture, microphone and GPU
+  backends see;
   `rsoverlay --linux-selftest type "hello"` also types the text through the
   virtual keyboard after a second.
 - **On the Frame:** start SteamVR first; it starts RSOverlay by itself once

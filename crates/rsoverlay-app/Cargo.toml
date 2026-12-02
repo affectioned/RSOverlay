@@ -19,6 +19,9 @@ steam = []
 pipewire = ["rsoverlay-capture/pipewire"]
 # Linux: voice typing with whisper.cpp (CPU); needs cmake + libclang to build.
 whisper = ["rsoverlay-speech/whisper"]
+# Linux: ... and its Vulkan backend, so voice typing runs on the GPU like on
+# Windows (falls back to the CPU); needs libvulkan-dev and glslc to build.
+whisper-vulkan = ["whisper", "rsoverlay-speech/vulkan"]
 
 [dependencies]
 serde_json.workspace = true

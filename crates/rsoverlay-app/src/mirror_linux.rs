@@ -1,10 +1,15 @@
 //! The Linux mirror of a shared screen or window: PipeWire frames (from
 //! the desktop portal, see `rsoverlay-capture`) copied into a texture the
-//! panel samples. Same face as the Windows `GpuMirror` in `mirror_source`,
-//! but the pixels travel through shared memory (one CPU copy per new
-//! frame) rather than a shared GPU handle.
+//! panel samples. Same face as the Windows `GpuMirror` in `mirror_source`.
+//! Frames come one of two ways (`rsoverlay_capture::dmabuf::CapturePath`):
+//! as DMA-BUFs imported into Vulkan and drawn on the GPU (`dmabuf_import`,
+//! no CPU copy), or through shared memory (one CPU copy per new frame).
+//! The first is asked for whenever the Vulkan device can do it; the
+//! stream falls back to the second by itself.
 
 use anyhow::{bail, Context, Result};
+use crate::dmabuf_import::{self, DmaBlit};
+use rsoverlay_capture::dmabuf::ImportFailures;
 use rsoverlay_capture::{shared, LinuxCapture};
 use rsoverlay_capture::portal::SourceKind;
 use rsoverlay_input::MonitorGeom;
@@ -13,7 +18,7 @@ use rsoverlay_render::shared::{ReadLease, SharedMirror};
 use rsoverlay_render::GpuCtx;
 use rsoverlay_ui::views::{CaptureSource, MirrorHandle};
 use rsoverlay_ui::EguiPanel;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::info;
 
@@ -35,6 +40,9 @@ pub struct GpuMirror {
     first: Cell<bool>,
     /// Size of the newest frame, `w << 32 | h`.
     live: AtomicU64,
+    /// Draws DMA-BUF frames; `None` when the GPU can't import them.
+    dma: Option<DmaBlit>,
+    failures: RefCell<ImportFailures>,
 }
 
 /// The shared stream a source stands for: screens are numbered in the
@@ -60,14 +68,16 @@ fn texture_size(window: bool, first: (u32, u32)) -> (u32, u32) {
 impl GpuMirror {
     pub fn start(gpu: &GpuCtx, panel: &mut EguiPanel, source: CaptureSource) -> Result<Self> {
         let Some(stream) = resolve(&source) else { bail!("that screen or window isn't shared any more") };
-        let cap = LinuxCapture::start(stream.id, MAX_FRAME).context("starting the PipeWire capture")?;
+        let caps = dmabuf_import::caps(gpu);
+        let dma = caps.is_some().then(|| DmaBlit::new(gpu));
+        let cap = LinuxCapture::start(stream.id, MAX_FRAME, caps).context("starting the PipeWire capture")?;
         let (tw, th) = texture_size(stream.kind == SourceKind::Window, cap.first_size);
         let mirror = SharedMirror::new_uploaded(gpu, tw, th);
         let mips = MipMirror::new(gpu, tw, th);
         let tex_id = panel.renderer.register_native_texture_with_sampler_options(&gpu.device, &mips.view, MipMirror::sampler());
         info!("mirror source: {} ({}x{} texture, PipeWire)", source.label(), tw, th);
         let live = AtomicU64::new(u64::from(cap.first_size.0) << 32 | u64::from(cap.first_size.1));
-        Ok(Self { source, mirror, mips, tex_id, cap, seen: Cell::new(0), first: Cell::new(true), live })
+        Ok(Self { source, mirror, mips, tex_id, cap, seen: Cell::new(0), first: Cell::new(true), live, dma, failures: RefCell::new(ImportFailures::default()) })
     }
 
     fn live_size(&self) -> (u32, u32) {
@@ -117,10 +127,32 @@ impl GpuMirror {
     /// is one. Call before each render that draws [`Self::handle`].
     pub fn refresh(&self, gpu: &GpuCtx) {
         let mut seen = self.seen.get();
-        let got = self.cap.slot.take_newer(&mut seen, |w, h, bgra| {
-            self.mirror.upload(gpu, bgra, w, h);
-            (w, h)
-        });
+        let got = self.cap.slot.take_newer(
+            &mut seen,
+            |w, h, bgra| {
+                self.mirror.upload(gpu, bgra, w, h);
+                Some((w, h))
+            },
+            |frame| {
+                let (w, h) = (frame.width, frame.height);
+                let Some(blit) = &self.dma else { return None };
+                match blit.draw(gpu, frame, &self.mirror.raw_view, (self.mirror.width, self.mirror.height)) {
+                    Ok(()) => {
+                        self.failures.borrow_mut().record(true);
+                        Some((w, h))
+                    }
+                    Err(e) => {
+                        tracing::warn!("capture: importing a DMA-BUF frame failed: {e:#}");
+                        if self.failures.borrow_mut().record(false) {
+                            tracing::warn!("capture: giving up on DMA-BUF for {}, using shared memory", self.source.label());
+                            self.cap.slot.disable_dmabuf();
+                        }
+                        None
+                    }
+                }
+            },
+        );
+        let got = got.flatten();
         self.seen.set(seen);
         if let Some((w, h)) = got {
             self.live.store(u64::from(w) << 32 | u64::from(h), Ordering::Relaxed);

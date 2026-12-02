@@ -20,8 +20,22 @@ pub fn loader_present() -> bool {
     })
 }
 
-/// Linux builds have no Vulkan backend in whisper.cpp (CPU only).
-#[cfg(not(windows))]
+/// Linux: whisper.cpp's Vulkan backend links `libvulkan.so.1` itself, so
+/// this is true whenever the program started; the check is for honesty in
+/// the "no Vulkan driver" message and costs one dlopen.
+#[cfg(all(target_os = "linux", whisper_vulkan))]
+pub fn loader_present() -> bool {
+    use std::sync::OnceLock;
+    static PRESENT: OnceLock<bool> = OnceLock::new();
+    *PRESENT.get_or_init(|| {
+        // SAFETY: a plain dlopen of the loader; the handle is kept (it is
+        // already mapped, ggml-vulkan links it).
+        !unsafe { libc::dlopen(c"libvulkan.so.1".as_ptr(), libc::RTLD_LAZY) }.is_null()
+    })
+}
+
+/// Builds without whisper.cpp's Vulkan backend run on the CPU only.
+#[cfg(not(any(windows, all(target_os = "linux", whisper_vulkan))))]
 pub fn loader_present() -> bool {
     false
 }

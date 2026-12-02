@@ -26,7 +26,7 @@ pub fn monitor_id(index: usize) -> isize {
 
 /// The X window an id stands for, when it is an X11 window id.
 pub fn xid_of(id: isize) -> Option<u32> {
-    (id >= WINDOW_ID_BASE && id < MONITOR_ID_BASE).then(|| (id - WINDOW_ID_BASE) as u32)
+    (WINDOW_ID_BASE..MONITOR_ID_BASE).contains(&id).then(|| (id - WINDOW_ID_BASE) as u32)
 }
 
 /// The RandR monitor index an id stands for, when it is an X11 screen id.

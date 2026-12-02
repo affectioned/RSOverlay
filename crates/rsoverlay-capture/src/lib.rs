@@ -18,6 +18,7 @@ use anyhow::Result;
 
 pub mod desktop;
 pub mod ewmh;
+pub mod dmabuf;
 pub mod frames;
 pub mod kwin;
 pub mod portal;

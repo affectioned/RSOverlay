@@ -16,6 +16,10 @@ pub fn wgpu_adapter_luid(_gpu: &crate::GpuCtx) -> Option<(u32, i32)> {
 pub struct SharedMirror {
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
+    /// The same texture as plain (non-sRGB) BGRA for drawing into: the
+    /// GPU capture path writes frame bytes through it untouched, like
+    /// [`Self::upload`] does.
+    pub raw_view: wgpu::TextureView,
     pub width: u32,
     pub height: u32,
 }
@@ -37,11 +41,12 @@ impl SharedMirror {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[wgpu::TextureFormat::Bgra8Unorm],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        Self { texture, view, width, height }
+        let raw_view = texture.create_view(&wgpu::TextureViewDescriptor { format: Some(wgpu::TextureFormat::Bgra8Unorm), ..Default::default() });
+        Self { texture, view, raw_view, width, height }
     }
 
     /// Copy a tightly packed BGRA frame of `frame_w` x `frame_h` into the top-left of
