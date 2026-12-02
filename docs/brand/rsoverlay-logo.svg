@@ -1,6 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect x="8" y="8" width="1008" height="1008" rx="232" fill="#0B0B0D"/>
-  <rect x="9.5" y="9.5" width="1005" height="1005" rx="230.5" fill="none" stroke="#2A2A2F" stroke-width="3"/>
-  <rect x="264" y="300" width="400" height="290" rx="56" fill="none" stroke="#E88FA2" stroke-opacity="0.4" stroke-width="40"/>
-  <rect x="360" y="434" width="400" height="290" rx="56" fill="#0B0B0D" stroke="#E88FA2" stroke-width="40"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024.0 1024.0">
+  <rect x="8.0" y="8.0" width="1008.0" height="1008.0" rx="232.0" fill="#0B0B0D"/>
+  <rect x="9.5" y="9.5" width="1005.0" height="1005.0" rx="230.5" fill="none" stroke="#2A2A2F" stroke-width="3.0"/>
+  <mask id="back" maskUnits="userSpaceOnUse" x="0" y="0" width="1024.0" height="1024.0"><rect width="1024.0" height="1024.0" fill="#fff"/><rect x="204.8" y="297.0" width="512.0" height="22.5" fill="#000"/><rect x="297.0" y="337.9" width="553.0" height="430.1" rx="76.8" fill="#000"/></mask>
+  <mask id="front" maskUnits="userSpaceOnUse" x="0" y="0" width="1024.0" height="1024.0"><rect width="1024.0" height="1024.0" fill="#fff"/><rect x="327.7" y="440.3" width="491.5" height="22.5" fill="#000"/></mask>
+  <rect x="204.8" y="225.3" width="512.0" height="368.6" rx="61.4" fill="#E88FA2" fill-opacity="0.47" mask="url(#back)"/>
+  <rect x="327.7" y="368.6" width="491.5" height="368.6" rx="61.4" fill="#E88FA2" mask="url(#front)"/>
 </svg>

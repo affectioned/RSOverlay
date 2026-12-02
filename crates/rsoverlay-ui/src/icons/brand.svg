@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <!-- RSOverlay mark: two layered windows, the one behind dimmed. White; tinted at runtime. -->
-  <g transform="translate(24 24) scale(0.072) translate(-512 -512)">
-  <rect x="264" y="300" width="400" height="290" rx="56" fill="none" stroke="#FFFFFF" stroke-opacity="0.4" stroke-width="40"/>
-  <rect x="360" y="434" width="400" height="290" rx="56" fill="#000000" stroke="#FFFFFF" stroke-width="40"/>
-  </g>
+<!-- RSOverlay mark: two windows, one floating in front of the other. White; tinted at runtime. Made by tools/make-icon.py. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="6.7 7.7 34.6 34.6">
+  <mask id="back" maskUnits="userSpaceOnUse" x="0" y="0" width="48.0" height="48.0"><rect width="48.0" height="48.0" fill="#fff"/><rect x="9.6" y="13.9" width="24.0" height="1.1" fill="#000"/><rect x="13.9" y="15.8" width="25.9" height="20.2" rx="3.6" fill="#000"/></mask>
+  <mask id="front" maskUnits="userSpaceOnUse" x="0" y="0" width="48.0" height="48.0"><rect width="48.0" height="48.0" fill="#fff"/><rect x="15.4" y="20.6" width="23.0" height="1.1" fill="#000"/></mask>
+  <rect x="9.6" y="10.6" width="24.0" height="17.3" rx="2.9" fill="#FFFFFF" fill-opacity="0.47" mask="url(#back)"/>
+  <rect x="15.4" y="17.3" width="23.0" height="17.3" rx="2.9" fill="#FFFFFF" mask="url(#front)"/>
 </svg>
