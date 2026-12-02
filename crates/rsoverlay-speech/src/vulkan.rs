@@ -20,9 +20,10 @@ pub fn loader_present() -> bool {
     })
 }
 
+/// Linux builds have no Vulkan backend in whisper.cpp (CPU only).
 #[cfg(not(windows))]
 pub fn loader_present() -> bool {
-    true
+    false
 }
 
 #[cfg(windows)]

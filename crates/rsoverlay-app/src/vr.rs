@@ -1359,6 +1359,7 @@ mod imp {
         let mute_watch = osc
             .as_ref()
             .map(|_| rsoverlay_osc::watch_mute(&rt, rsoverlay_osc::VRCHAT_OUT_PORT, dev_view.kb_prefs.mute_vrchat));
+        crate::mirror_source::restore_shares();
         let mut thumbs = crate::mirror_source::ThumbWorker::spawn();
         // Device icons from the user's SteamVR install (decoded once each).
         let mut device_icons = crate::device_icons::DeviceIcons::default();
@@ -3076,6 +3077,7 @@ mod imp {
 
             prof.mark("keyboard");
             // ── Desktop page: list refresh + open requests.
+            crate::mirror_source::sync_shares(&mut dev_view.sources);
             if std::mem::take(&mut dev_view.sources.wants_refresh) {
                 dev_view.sources.choices = list_sources();
                 fetch_icons(&dev_view.sources.choices, &mut dev_view.sources.icons);
@@ -3976,6 +3978,7 @@ mod imp {
 
             prof.mark("settings");
             // ── Notifications: drain the server, sounds, head-locked toasts.
+            rsoverlay_notify::desktop::set_relay(dev_view.notif.desktop);
             if let Some(n) = notify.as_mut() {
                 while let Ok(notif) = n.rx.try_recv() {
                     dev_view.push_notification(notif);

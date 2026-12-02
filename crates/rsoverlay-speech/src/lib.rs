@@ -9,16 +9,16 @@
 //! All the work happens on one background thread; the UI polls
 //! [`Speech::poll`] for status lines and the finished text.
 
-#[cfg(windows)]
+#[cfg(whisper_engine)]
 mod vulkan;
 
 use rsoverlay_core::config::{VoiceCompute, VoiceModel};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
-#[cfg(windows)]
+#[cfg(whisper_engine)]
 use std::time::Instant;
-#[cfg(windows)]
+#[cfg(whisper_engine)]
 use tracing::{info, warn};
 
 /// A Whisper model file from whisper.cpp's model repository.
@@ -113,7 +113,7 @@ pub fn device_label(choice: Choice, gpu: Option<&str>) -> String {
 
 /// The first GPU ggml sees (after a context was created): its name and
 /// free video memory, MiB.
-#[cfg(windows)]
+#[cfg(whisper_engine)]
 fn gpu_info() -> Option<(String, u64)> {
     use whisper_rs_sys as sys;
     unsafe {
@@ -132,7 +132,7 @@ fn gpu_info() -> Option<(String, u64)> {
     None
 }
 
-#[cfg(windows)]
+#[cfg(whisper_engine)]
 fn gpu_name() -> Option<String> {
     gpu_info().map(|g| g.0)
 }
@@ -181,18 +181,19 @@ impl Speech {
     }
 }
 
-/// Linux (phase 1): whisper.cpp isn't built there yet, so voice typing
-/// answers every job with an error the UI shows.
-#[cfg(not(windows))]
+/// A build without whisper.cpp (Linux built without the `whisper` feature,
+/// like the zig cross check): voice typing answers every job with an error
+/// the UI shows.
+#[cfg(not(whisper_engine))]
 fn worker(_dir: PathBuf, jobs: mpsc::Receiver<Job>, events: mpsc::Sender<Event>) {
     while let Ok(job) = jobs.recv() {
         if matches!(job, Job::Transcribe { .. }) {
-            let _ = events.send(Event::Error("Voice typing isn't available on Linux yet".into()));
+            let _ = events.send(Event::Error("Voice typing isn't in this build of RSOverlay (Linux builds need the `whisper` feature)".into()));
         }
     }
 }
 
-#[cfg(windows)]
+#[cfg(whisper_engine)]
 struct Loaded {
     model: VoiceModel,
     /// The GPU was asked for (it may still have ended up on the CPU).
@@ -203,14 +204,14 @@ struct Loaded {
     last_used: Instant,
 }
 
-#[cfg(windows)]
+#[cfg(whisper_engine)]
 #[derive(Default)]
 struct Engine {
     loaded: Option<Loaded>,
     gpu_failed: bool,
 }
 
-#[cfg(windows)]
+#[cfg(whisper_engine)]
 fn worker(dir: PathBuf, jobs: mpsc::Receiver<Job>, events: mpsc::Sender<Event>) {
     whisper_rs::install_logging_hooks();
     let mut eng = Engine::default();
@@ -250,7 +251,7 @@ fn worker(dir: PathBuf, jobs: mpsc::Receiver<Job>, events: mpsc::Sender<Event>) 
 }
 
 /// Create the context for a model on the GPU or the CPU.
-#[cfg(windows)]
+#[cfg(whisper_engine)]
 fn load(path: &Path, name: &str, gpu: bool) -> anyhow::Result<whisper_rs::WhisperContext> {
     let mut p = whisper_rs::WhisperContextParameters::default();
     p.use_gpu(gpu);
@@ -258,7 +259,7 @@ fn load(path: &Path, name: &str, gpu: bool) -> anyhow::Result<whisper_rs::Whispe
 }
 
 /// `events`: None for a silent warm-up (no status lines, no download).
-#[cfg(windows)]
+#[cfg(whisper_engine)]
 fn run(dir: &Path, eng: &mut Engine, audio: &[f32], model: VoiceModel, compute: VoiceCompute, events: Option<&mpsc::Sender<Event>>) -> anyhow::Result<String> {
     use anyhow::Context;
     // whisper.cpp is built for AVX2 (see .cargo/config.toml).
@@ -296,6 +297,8 @@ fn run(dir: &Path, eng: &mut Engine, audio: &[f32], model: VoiceModel, compute: 
         std::fs::rename(&tmp, &path).context("saving the speech model")?;
         info!("voice typing: downloaded {}", f.file);
     }
+    // Linux builds have whisper.cpp's CPU backend only (no Vulkan build).
+    let compute = if cfg!(target_os = "linux") { VoiceCompute::Cpu } else { compute };
     loop {
         let choice = choose(compute, vulkan::loader_present(), eng.gpu_failed);
         let want_gpu = choice == Choice::Gpu;
@@ -342,7 +345,7 @@ fn run(dir: &Path, eng: &mut Engine, audio: &[f32], model: VoiceModel, compute: 
     }
 }
 
-#[cfg(windows)]
+#[cfg(whisper_engine)]
 fn transcribe(ctx: &whisper_rs::WhisperContext, audio: &[f32], gpu: bool) -> anyhow::Result<String> {
     let t0 = Instant::now();
     let free_before = if gpu { gpu_info().map(|g| g.1) } else { None };

@@ -11,11 +11,20 @@ anyhow.workspace = true
 tracing.workspace = true
 rsoverlay-core.workspace = true
 
-# Voice typing is Windows-only for now (whisper.cpp's Vulkan build is not
-# set up for Linux yet).
+# Voice typing: whisper.cpp with its Vulkan backend on Windows. On Linux it
+# is the CPU backend only, behind the `whisper` feature: it needs cmake, a
+# C++ compiler and libclang to build, which the zig cross check doesn't
+# have; native CI and the release build turn it on.
 [target.'cfg(windows)'.dependencies]
 whisper-rs = { version = "0.16", default-features = false, features = ["tracing_backend", "vulkan"] }
 whisper-rs-sys = { version = "0.15", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+whisper-rs = { version = "0.16", default-features = false, features = ["tracing_backend"], optional = true }
+whisper-rs-sys = { version = "0.15", default-features = false, optional = true }
+
+[features]
+whisper = ["dep:whisper-rs", "dep:whisper-rs-sys"]
 
 [dev-dependencies]
 tracing-subscriber.workspace = true

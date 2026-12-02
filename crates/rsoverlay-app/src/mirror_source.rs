@@ -7,20 +7,38 @@
 //! DX12 device, egui samples it as a native texture. Only the window
 //! path has a live content sub-rect (see `rsoverlay_capture::window`).
 
+#[cfg(windows)]
 use anyhow::{Context, Result};
+#[cfg(windows)]
 use rsoverlay_capture::window::{self, ContentSize};
-use rsoverlay_capture::{enumerate_monitors, enumerate_windows, SharedCapture, WindowCapture};
+use rsoverlay_capture::{enumerate_monitors, enumerate_windows};
+#[cfg(windows)]
+use rsoverlay_capture::{SharedCapture, WindowCapture};
+#[cfg(windows)]
 use rsoverlay_input::MonitorGeom;
+#[cfg(windows)]
 use rsoverlay_render::mips::MipMirror;
+#[cfg(windows)]
 use rsoverlay_render::shared::{wgpu_adapter_luid, ReadLease, SharedMirror};
+#[cfg(windows)]
 use rsoverlay_render::GpuCtx;
-use rsoverlay_ui::views::{CaptureSource, MirrorHandle};
+use rsoverlay_ui::views::CaptureSource;
+#[cfg(windows)]
+use rsoverlay_ui::views::MirrorHandle;
+#[cfg(windows)]
 use rsoverlay_ui::EguiPanel;
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+#[cfg(windows)]
 use std::thread::JoinHandle;
+#[cfg(windows)]
 use tracing::{info, warn};
 
+#[cfg(not(windows))]
+pub use crate::mirror_linux::GpuMirror;
+
+#[cfg(windows)]
 pub struct GpuMirror {
     pub source: CaptureSource,
     mirror: SharedMirror,
@@ -34,6 +52,7 @@ pub struct GpuMirror {
     monitor_geom: Option<MonitorGeom>,
 }
 
+#[cfg(windows)]
 impl GpuMirror {
     pub fn start(gpu: &GpuCtx, panel: &mut EguiPanel, source: CaptureSource) -> Result<Self> {
         let luid = wgpu_adapter_luid(gpu);
@@ -58,6 +77,7 @@ impl GpuMirror {
                         origin_y: m.origin_y,
                         width: m.width,
                         height: m.height,
+                        stream: 0,
                     })
                 });
                 (mirror, thread, None, geom)
@@ -126,6 +146,7 @@ impl GpuMirror {
                     origin_y: y,
                     width: w,
                     height: h,
+                    stream: 0,
                 })
             }
         }
@@ -162,12 +183,14 @@ impl GpuMirror {
     }
 }
 
+#[cfg(windows)]
 impl Drop for GpuMirror {
     fn drop(&mut self) {
         self.stop_thread();
     }
 }
 
+#[cfg(windows)]
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> Result<JoinHandle<()>> {
     std::thread::Builder::new().name(name.into()).spawn(f).context("spawning capture thread")
 }
@@ -267,6 +290,36 @@ pub fn refresh_monitor_names() -> Vec<rsoverlay_capture::MonitorInfo> {
     let names: Vec<String> = mons.iter().map(|m| m.name.clone()).collect();
     rsoverlay_ui::views::set_monitor_names(&names);
     mons
+}
+
+/// Linux: bring the saved screens back at startup (the portal's restore
+/// tokens, no dialog). Nothing to do on Windows.
+pub fn restore_shares() {
+    #[cfg(target_os = "linux")]
+    rsoverlay_capture::restore_saved();
+}
+
+/// Linux: keep the Desktop page in step with the desktop portal (is it
+/// there, is its dialog open, what did it answer) and open the dialog
+/// when the user asked. Called every frame; cheap. Nothing on Windows.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+pub fn sync_shares(picker: &mut rsoverlay_ui::views::SourcePicker) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static WAS_BUSY: AtomicBool = AtomicBool::new(false);
+        picker.share_available = rsoverlay_capture::available();
+        if std::mem::take(&mut picker.share_request) && picker.share_available {
+            rsoverlay_capture::request_share(|_| {});
+        }
+        let busy = rsoverlay_capture::busy();
+        picker.share_busy = busy;
+        // The dialog or the restore finished: list what is shared now.
+        if WAS_BUSY.swap(busy, Ordering::Relaxed) && !busy {
+            picker.wants_refresh = true;
+            picker.share_note = rsoverlay_capture::last_notice();
+        }
+    }
 }
 
 /// Every monitor plus every capturable window, for the source picker.

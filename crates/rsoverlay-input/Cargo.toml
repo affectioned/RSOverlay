@@ -30,3 +30,5 @@ windows = { workspace = true, features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 # The uinput virtual keyboard: open + ioctl on /dev/uinput.
 libc = "0.2"
+# Where the shared screens are, and the portal pointer session.
+rsoverlay-capture.workspace = true

@@ -6,11 +6,36 @@
 //! follow-up milestone moves this to a zero-copy GPU-to-GPU path via shared
 //! handles to meet the <16 ms latency target.
 //!
-//! Linux (phase 1): nothing is captured yet; `unsupported` has stand-ins
-//! that fail with [`NOT_AVAILABLE`].
+//! Linux PCs: the XDG desktop portal's ScreenCast (+ RemoteDesktop for the
+//! mouse) shows the desktop's own picker and hands over PipeWire streams
+//! (`linux.rs`, `pw.rs`; the portal's answers and the pointer maths are in
+//! `portal.rs`, the frame hand-off in `frames.rs`). The Steam Frame
+//! (gamescope, no portal) and other platforms use the stand-ins in
+//! `unsupported` that fail with [`NOT_AVAILABLE`].
 
 #[cfg(not(windows))]
 use anyhow::Result;
+
+pub mod frames;
+pub mod portal;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{available, busy, last_notice, pointer, report, request_share, restore_saved, shared, unshare, Cancelled, LinuxCapture, Shared};
+#[cfg(all(target_os = "linux", feature = "pipewire"))]
+mod pw;
+
+/// Can this machine capture desktops / windows right now? Windows always;
+/// Linux when the desktop portal is there (not on the Steam Frame).
+#[cfg(windows)]
+pub fn available() -> bool {
+    true
+}
+#[cfg(all(not(windows), not(target_os = "linux")))]
+pub fn available() -> bool {
+    false
+}
 
 #[derive(Debug, Clone)]
 pub struct MonitorInfo {
@@ -55,7 +80,21 @@ mod unsupported;
 #[cfg(not(windows))]
 pub use unsupported::{enumerate_windows, find_window, window, SharedCapture, WindowCapture, WindowInfo, NOT_AVAILABLE};
 
-#[cfg(not(windows))]
+/// The screens the user shared through the portal, in the order shared.
+#[cfg(target_os = "linux")]
+pub fn enumerate_monitors() -> Result<Vec<MonitorInfo>> {
+    let screens = shared().into_iter().filter(|s| s.kind != portal::SourceKind::Window);
+    Ok(screens
+        .enumerate()
+        .map(|(i, s)| {
+            let (width, height) = s.size.unwrap_or((0, 0));
+            let (origin_x, origin_y) = s.position.unwrap_or((0, 0));
+            MonitorInfo { index: i as u32, width, height, device_name: s.label.clone(), name: s.label, origin_x, origin_y }
+        })
+        .collect())
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 pub fn enumerate_monitors() -> Result<Vec<MonitorInfo>> {
     Ok(Vec::new())
 }

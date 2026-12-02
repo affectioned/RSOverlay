@@ -9,6 +9,8 @@ use crate::VirtualKey;
 
 pub const EV_SYN: u16 = 0x00;
 pub const EV_KEY: u16 = 0x01;
+pub const EV_REL: u16 = 0x02;
+pub const EV_ABS: u16 = 0x03;
 pub const SYN_REPORT: u16 = 0;
 
 pub const KEY_ESC: u16 = 1;
@@ -104,6 +106,53 @@ pub const UI_DEV_DESTROY: u32 = ioc(IOC_NONE, b'U', 2, 0);
 pub const UI_DEV_SETUP: u32 = ioc(IOC_WRITE, b'U', 3, UINPUT_SETUP_SIZE as u32);
 pub const UI_SET_EVBIT: u32 = ioc(IOC_WRITE, b'U', 100, 4);
 pub const UI_SET_KEYBIT: u32 = ioc(IOC_WRITE, b'U', 101, 4);
+pub const UI_SET_RELBIT: u32 = ioc(IOC_WRITE, b'U', 102, 4);
+pub const UI_SET_ABSBIT: u32 = ioc(IOC_WRITE, b'U', 103, 4);
+/// `struct uinput_abs_setup`: u16 code (+2 padding), then `input_absinfo`
+/// (value, minimum, maximum, fuzz, flat, resolution: 6 x i32).
+pub const UINPUT_ABS_SETUP_SIZE: usize = 28;
+pub const UI_ABS_SETUP: u32 = ioc(IOC_WRITE, b'U', 4, UINPUT_ABS_SETUP_SIZE as u32);
+
+// The virtual pointer: an absolute pad spanning the whole desktop.
+pub const ABS_X: u16 = 0;
+pub const ABS_Y: u16 = 1;
+pub const REL_HWHEEL: u16 = 6;
+pub const REL_WHEEL: u16 = 8;
+pub const BTN_LEFT: u16 = 0x110;
+pub const BTN_RIGHT: u16 = 0x111;
+pub const BTN_MIDDLE: u16 = 0x112;
+/// The absolute axes run `0..=ABS_RANGE`.
+pub const ABS_RANGE: i32 = 65535;
+
+/// One absolute move to a point given as fractions of the desktop
+/// (`0..=1` each), as a single report.
+pub fn abs_move_bytes(fx: f64, fy: f64) -> Vec<u8> {
+    let v = |f: f64| (f.clamp(0.0, 1.0) * f64::from(ABS_RANGE)).round() as i32;
+    let mut out = Vec::with_capacity(3 * EVENT_SIZE);
+    out.extend_from_slice(&InputEvent::new(EV_ABS, ABS_X, v(fx)).to_bytes());
+    out.extend_from_slice(&InputEvent::new(EV_ABS, ABS_Y, v(fy)).to_bytes());
+    out.extend_from_slice(&InputEvent::sync().to_bytes());
+    out
+}
+
+/// A wheel report of `notches` (positive = up / right).
+pub fn wheel_bytes(notches: i32, horizontal: bool) -> Vec<u8> {
+    let code = if horizontal { REL_HWHEEL } else { REL_WHEEL };
+    let mut out = Vec::with_capacity(2 * EVENT_SIZE);
+    out.extend_from_slice(&InputEvent::new(EV_REL, code, notches).to_bytes());
+    out.extend_from_slice(&InputEvent::sync().to_bytes());
+    out
+}
+
+/// Add `delta` wheel units (120 = one notch) to what is left over from
+/// before and take the whole notches out of it: smooth scrolling sends
+/// many small deltas, the kernel wheel only counts notches.
+pub fn take_notches(rest: &mut i32, delta: i32) -> i32 {
+    *rest += delta;
+    let n = *rest / 120;
+    *rest -= n * 120;
+    n
+}
 
 /// `KEY_A`..`KEY_Z` (the keys aren't alphabetical).
 const LETTERS: [u16; 26] = [
@@ -324,6 +373,9 @@ mod tests {
         assert_eq!(UI_DEV_SETUP, 0x405c_5503);
         assert_eq!(UI_SET_EVBIT, 0x4004_5564);
         assert_eq!(UI_SET_KEYBIT, 0x4004_5565);
+        assert_eq!(UI_SET_RELBIT, 0x4004_5566);
+        assert_eq!(UI_SET_ABSBIT, 0x4004_5567);
+        assert_eq!(UI_ABS_SETUP, 0x401c_5504);
     }
 
     #[test]
@@ -452,5 +504,33 @@ mod tests {
         assert_eq!(virtual_key(VirtualKey::Backspace), 14);
         assert_eq!(virtual_key(VirtualKey::Super), 125);
         assert_eq!(virtual_key(VirtualKey::ArrowDown), 108);
+    }
+
+    #[test]
+    fn absolute_moves_span_the_whole_range() {
+        let b = abs_move_bytes(0.5, 1.0);
+        assert_eq!(b.len(), 3 * EVENT_SIZE);
+        let value = |i: usize| i32::from_ne_bytes(b[i * EVENT_SIZE + 20..i * EVENT_SIZE + 24].try_into().unwrap());
+        assert_eq!(value(0), 32768);
+        assert_eq!(value(1), ABS_RANGE);
+        // Out of range clamps instead of wrapping.
+        let b = abs_move_bytes(-1.0, 2.0);
+        let value = |i: usize| i32::from_ne_bytes(b[i * EVENT_SIZE + 20..i * EVENT_SIZE + 24].try_into().unwrap());
+        assert_eq!((value(0), value(1)), (0, ABS_RANGE));
+    }
+
+    #[test]
+    fn small_wheel_deltas_add_up_to_notches() {
+        let mut rest = 0;
+        assert_eq!(take_notches(&mut rest, 50), 0);
+        assert_eq!(take_notches(&mut rest, 50), 0);
+        assert_eq!(take_notches(&mut rest, 50), 1);
+        assert_eq!(rest, 30);
+        assert_eq!(take_notches(&mut rest, -150), -1);
+        assert_eq!(rest, 0);
+        assert_eq!(take_notches(&mut rest, 240), 2);
+        let b = wheel_bytes(-2, true);
+        assert_eq!(u16::from_ne_bytes(b[18..20].try_into().unwrap()), REL_HWHEEL);
+        assert_eq!(i32::from_ne_bytes(b[20..24].try_into().unwrap()), -2);
     }
 }

@@ -16,12 +16,24 @@ pub struct WindowInfo {
     pub title: String,
 }
 
+/// Linux: the windows the user shared through the portal (`hwnd` is the
+/// share's own id); nothing elsewhere.
 pub fn enumerate_windows() -> Result<Vec<WindowInfo>> {
+    #[cfg(target_os = "linux")]
+    {
+        Ok(crate::shared()
+            .into_iter()
+            .filter(|s| s.kind == crate::portal::SourceKind::Window)
+            .map(|s| WindowInfo { hwnd: s.id, title: s.label })
+            .collect())
+    }
+    #[cfg(not(target_os = "linux"))]
     Ok(Vec::new())
 }
 
-pub fn find_window(_needle: &str) -> Result<Option<WindowInfo>> {
-    Ok(None)
+pub fn find_window(needle: &str) -> Result<Option<WindowInfo>> {
+    let needle = needle.to_lowercase();
+    Ok(enumerate_windows()?.into_iter().find(|w| w.title.to_lowercase().contains(&needle)))
 }
 
 /// Owned D3D11 side of a GPU-to-GPU desktop mirror (Windows only).

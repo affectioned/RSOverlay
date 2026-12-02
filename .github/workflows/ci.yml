@@ -71,7 +71,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
-            libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers
+            libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers \
+            libpipewire-0.3-dev libclang-dev cmake pkg-config
       - name: Build
         run: cargo build --workspace --all-targets --locked
       # Tests that need SteamVR or a live desktop are #[ignore]d.
@@ -81,6 +82,9 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Clippy (Steam build)
         run: cargo clippy -p rsoverlay-app --features steam --locked -- -D warnings
+      # What the release ships: PipeWire capture compiled in.
+      - name: Clippy (PipeWire capture, whisper voice typing)
+        run: cargo clippy -p rsoverlay-app --features pipewire,whisper --all-targets --locked -- -D warnings
 
   linux-arm64:
     name: Build, test, clippy (Linux arm64)
@@ -96,7 +100,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
-            libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers
+            libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers \
+            libpipewire-0.3-dev libclang-dev cmake pkg-config
       - name: Build
         run: cargo build --workspace --all-targets --locked
       # Tests that need SteamVR or a live desktop are #[ignore]d.
@@ -104,6 +109,8 @@ jobs:
         run: cargo test --workspace --locked
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy (PipeWire capture, whisper voice typing)
+        run: cargo clippy -p rsoverlay-app --features pipewire,whisper --all-targets --locked -- -D warnings
 
   deny:
     name: cargo-deny (licences, advisories, sources)

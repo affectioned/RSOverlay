@@ -42,6 +42,29 @@ fn linux(args: &[String]) -> Result<()> {
         Some(why) => println!("{why}"),
     }
 
+    #[cfg(target_os = "linux")]
+    {
+        println!("
+== desktop capture (portal + PipeWire) ==");
+        print!("{}", rsoverlay_capture::report());
+        println!("
+== microphone (parec) ==");
+        let mics = rsoverlay_audio::mic::devices();
+        if mics.is_empty() {
+            println!("no microphones found (is pactl / parec installed?)");
+        }
+        for m in mics {
+            println!("{} ({})", m.name, m.id);
+        }
+        println!("
+== GPU load ==");
+        let gpu = rsoverlay_sysinfo::gpu::Gpu::new();
+        match gpu.read() {
+            Some(r) => println!("busy {:?} %, video memory {:?} of {:?} bytes", r.busy_pct, r.vram_used, r.vram_total),
+            None => println!("no AMD sysfs counters and no NVML: GPU load stays hidden"),
+        }
+    }
+
     if args.first().map(String::as_str) == Some("type") {
         let text = args[1..].join(" ");
         println!("

@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn window_pixels_become_screen_pixels() {
-        let g = MonitorGeom { origin_x: -1920, origin_y: 100, width: 800, height: 600 };
+        let g = MonitorGeom { origin_x: -1920, origin_y: 100, width: 800, height: 600, stream: 0 };
         assert_eq!(to_screen(&g, 10, 20), (-1910, 120));
     }
 }
@@ -173,7 +173,7 @@ mod harness {
                 return;
             }
             SEEN.lock().unwrap().clear();
-            let screen = MonitorGeom { origin_x: 0, origin_y: 0, width: sw as u32, height: sh as u32 };
+            let screen = MonitorGeom { origin_x: 0, origin_y: 0, width: sw as u32, height: sh as u32, stream: 0 };
             touch(&screen, cx, cy, Phase::Down).expect("down");
             pump(60);
             touch(&screen, cx + 20, cy + 10, Phase::Move).expect("move");

@@ -4,6 +4,7 @@
 //! clients like VRCX keep working without changes. Full schema and compat
 //! matrix live in `docs/NOTIFICATION_API.md`.
 
+pub mod desktop;
 pub mod server;
 
 pub use server::{spawn, NotifyChannel, NotifyConfig};
