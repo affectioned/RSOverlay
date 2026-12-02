@@ -972,6 +972,9 @@ pub struct HandInput {
     /// The mic mute / push-to-talk action is down (level). Unbound by
     /// default: bind it in SteamVR's controller bindings.
     pub mic: bool,
+    /// Rising edge of the show / hide windows action (the wrist's Windows
+    /// button). Unbound by default.
+    pub toggle_windows: bool,
     /// SteamVR's per-controller pointing pose (/pose/tip) — where the
     /// laser should come from. None if the binding/pose is inactive.
     pub aim: Option<HmdMatrix34_t>,
@@ -992,6 +995,7 @@ pub struct Input<'a> {
     middle_click: sys::VRActionHandle_t,
     toggle_edit: sys::VRActionHandle_t,
     mic: sys::VRActionHandle_t,
+    toggle_windows: sys::VRActionHandle_t,
     haptic: sys::VRActionHandle_t,
     pointer: sys::VRActionHandle_t,
     hands: [sys::VRInputValueHandle_t; 2],
@@ -1108,6 +1112,7 @@ impl OpenVr {
                 middle_click: handle("/actions/rsoverlay/in/MiddleClick")?,
                 toggle_edit: handle("/actions/rsoverlay/in/ToggleEditMode")?,
                 mic: handle("/actions/rsoverlay/in/MicMute")?,
+                toggle_windows: handle("/actions/rsoverlay/in/ToggleWindows")?,
                 haptic: handle("/actions/rsoverlay/out/Haptic")?,
                 pointer: handle("/actions/rsoverlay/in/Pointer")?,
                 hands,
@@ -1146,6 +1151,7 @@ impl Input<'_> {
             };
             let stick = self.analog(self.stick, dev);
             let edit = self.digital(self.toggle_edit, dev);
+            let wins = self.digital(self.toggle_windows, dev);
             let mut pose = std::mem::MaybeUninit::<sys::InputPoseActionData_t>::zeroed();
             let aim = unsafe {
                 // Same prediction as the raw device poses, so tip-vs-grip
@@ -1173,6 +1179,7 @@ impl Input<'_> {
                 middle_click: on(self.middle_click),
                 toggle_edit: edit.bActive && edit.bState && edit.bChanged,
                 mic: on(self.mic),
+                toggle_windows: wins.bActive && wins.bState && wins.bChanged,
                 aim,
             }
         })

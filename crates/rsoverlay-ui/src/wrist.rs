@@ -515,7 +515,11 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
         }
 
         if d.editing {
-            act.toggle_compact = edit_overlays(ctx, &edits, d.compact, accent);
+            let (flip, done) = edit_overlays(ctx, &edits, d.compact, more.shrink(6.0), accent);
+            act.toggle_compact = flip;
+            if done {
+                act.toggle_edit = true;
+            }
         }
     });
     act
@@ -523,9 +527,13 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
 
 /// Edit mode: a foreground layer over every item (so the item's own
 /// buttons can't fire). Shown items get an accent ring, hidden ones are
-/// dimmed; a tap flips the item's compact bit.
-fn edit_overlays(ctx: &egui::Context, items: &[(egui::Rect, u32)], compact: u32, accent: egui::Color32) -> Option<u32> {
+/// dimmed; a tap flips the item's compact bit. The layer covers the
+/// whole wrist, Done included, so Done is handled here too: under the
+/// layer it could never be clicked (tester: "can't hit done").
+/// Returns (bit to flip, Done tapped).
+fn edit_overlays(ctx: &egui::Context, items: &[(egui::Rect, u32)], compact: u32, done: egui::Rect, accent: egui::Color32) -> (Option<u32>, bool) {
     let mut flip = None;
+    let mut done_clicked = false;
     egui::Area::new(egui::Id::new("wrist-edit")).order(egui::Order::Foreground).fixed_pos(egui::Pos2::ZERO).show(ctx, |ui| {
         // Grow the layer to the whole screen so it owns hits everywhere.
         ui.expand_to_include_rect(ctx.screen_rect());
@@ -556,8 +564,15 @@ fn edit_overlays(ctx: &egui::Context, items: &[(egui::Rect, u32)], compact: u32,
                 flip = Some(bit);
             }
         }
+        let resp = ui.interact(done, egui::Id::new("wrist-edit-done"), egui::Sense::click()).on_hover_text("Finish editing the compact wrist");
+        if resp.hovered() {
+            ui.painter().rect_stroke(done, theme::RADIUS_CONTROL, egui::Stroke::new(2.5_f32, theme::FG_PRIMARY));
+        }
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            done_clicked = true;
+        }
     });
-    flip
+    (flip, done_clicked)
 }
 
 /// Seconds a session-stat chip is held to reset the stats.
@@ -916,6 +931,40 @@ mod tests {
                 assert!(same_slot || overlap.width() <= 0.0 || overlap.height() <= 0.0, "{ta:?} {a:?} overlaps {tb:?} {b:?}");
             }
         }
+    }
+
+    /// Tester: "can't hit done" after pressing Edit. Click across the
+    /// wrist in edit mode: some click must finish editing.
+    #[test]
+    fn done_finishes_editing() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        crate::icons::install_loaders(&ctx);
+        let mut d = data(None, 0);
+        d.editing = true;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 520.0));
+        let frame = |events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut act = WristAction::default();
+            let _ = ctx.run(raw, |ctx| act = show(ctx, &d));
+            act
+        };
+        frame(vec![]);
+        let mut done = false;
+        'scan: for y in (0..120).step_by(6) {
+            for x in (300..600).rev().step_by(6) {
+                let p = egui::pos2(x as f32, y as f32);
+                frame(vec![egui::Event::PointerMoved(p)]);
+                let btn = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                let a = frame(vec![btn(true)]);
+                let b = frame(vec![btn(false)]);
+                if a.toggle_edit || b.toggle_edit {
+                    done = true;
+                    break 'scan;
+                }
+            }
+        }
+        assert!(done, "no click on the wrist finished editing");
     }
 
     /// Tester: the music volume - / + did nothing. Click across the wrist

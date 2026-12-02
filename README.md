@@ -219,8 +219,9 @@ XSOverlay is paid and closed source. I wanted an overlay anyone can use for free
 | Show / hide dashboard | Double-press left A / X (or the wrist Dashboard button) |
 
 Change any of these in SteamVR › Settings › Controllers › Manage Controller
-Bindings › RSOverlay. The mic mute / push-to-talk action ships unbound:
-bind it there (or Settings › Microphone › Controller bindings).
+Bindings › RSOverlay. Two actions ship unbound: mic mute / push-to-talk
+and **show / hide windows** (what the wrist's Windows button does). Bind
+them there (or Settings › Microphone › Controller bindings).
 
 ### Discord's mute key
 

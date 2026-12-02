@@ -74,6 +74,11 @@
       "requirement": "optional"
     },
     {
+      "name": "/actions/rsoverlay/in/ToggleWindows",
+      "type": "boolean",
+      "requirement": "optional"
+    },
+    {
       "name": "/actions/rsoverlay/out/Haptic",
       "type": "vibration"
     }
@@ -98,6 +103,7 @@
       "/actions/rsoverlay/in/MiddleClick": "Middle click (press)",
       "/actions/rsoverlay/in/ToggleEditMode": "Show / hide dashboard",
       "/actions/rsoverlay/in/MicMute": "Microphone mute / push-to-talk (see Settings > Microphone)",
+      "/actions/rsoverlay/in/ToggleWindows": "Show / hide windows (like the wrist's Windows button)",
       "/actions/rsoverlay/out/Haptic": "Haptic feedback",
       "/actions/rsoverlay/in/Pointer": "Laser pointer pose"
     }

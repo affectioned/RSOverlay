@@ -1508,6 +1508,11 @@ mod imp {
                     }
                 }
                 toggle_edit = a.iter().any(|h| h.toggle_edit);
+                // Show / hide windows binding: what the wrist's Windows
+                // button does (tester asked for a key for it).
+                if a.iter().any(|h| h.toggle_windows) {
+                    dev_view.toggle_windows();
+                }
             }
 
             prof.mark("poses+input");
@@ -1949,7 +1954,7 @@ mod imp {
                     info!("steamvr mouse panel {i} hand {hand}: {ev:?}; our ray at {ours:?}; panel size {size:?}");
                 }
             }
-            let sf = steam.step(ray_panel, &steam_events, time);
+            let sf = if use_steam { steam.step(ray_panel, &steam_events, time) } else { steam.off() };
             if sf.engaged && !steam_events.is_empty() && !steam_logged.0 {
                 steam_logged.0 = true;
                 info!("pointing: on SteamVR's laser");

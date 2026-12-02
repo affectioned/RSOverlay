@@ -432,6 +432,15 @@ pub(crate) struct SteamLaserFrame {
 }
 
 impl SteamLaser {
+    /// The "Use SteamVR's laser" setting is off: forget everything. Once
+    /// the panels stop taking SteamVR's mouse, SteamVR sends no Leave, so
+    /// a laser that was on a panel at the switch stayed engaged for good
+    /// and replaced our own laser until a restart (tester).
+    pub fn off(&mut self) -> SteamLaserFrame {
+        *self = Self { hand: self.hand, ..Self::default() };
+        SteamLaserFrame { hand: self.hand, ..Default::default() }
+    }
+
     /// `ray_panel`: a panel our own ray is on (starts SteamVR's laser).
     pub fn step(&mut self, ray_panel: Option<usize>, events: &[(usize, usize, LaserEv)], now: f64) -> SteamLaserFrame {
         if std::mem::take(&mut self.release_next) {
@@ -1489,6 +1498,23 @@ mod sim {
         let f = l.step(None, &[(1, 1, LaserEv::Leave)], 2.0);
         assert!(f.engaged && f.panel.is_none(), "grace");
         assert!(!l.step(None, &[], 2.0 + STEAM_GRACE_S + 0.01).engaged);
+    }
+
+    /// Tester: switching "Use SteamVR's laser" off while it was on a
+    /// panel left our lasers broken until a restart.
+    #[test]
+    fn turning_steamvrs_laser_off_hands_back_at_once() {
+        let mut l = SteamLaser::default();
+        l.step(Some(2), &[], 1.0);
+        let f = l.step(Some(2), &[(2, 1, LaserEv::Enter), (2, 1, LaserEv::Move(500.0, 200.0)), (2, 1, LaserEv::Down(500.0, 200.0, 1))], 1.02);
+        assert!(f.engaged && f.down.is_some());
+        let f = l.off();
+        assert!(!f.engaged && f.flag_panel.is_none() && f.down.is_none());
+        // No events arrive any more (mouse input is off on the panels):
+        // still ours, long after.
+        assert!(!l.step(None, &[], 30.0).engaged);
+        // Turned on again: SteamVR's laser starts as usual.
+        assert!(l.step(Some(1), &[], 31.0).engaged);
     }
 
     /// Tester: "glitching between our cursor & SteamVR's". Engaged,
