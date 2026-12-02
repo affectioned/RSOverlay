@@ -123,7 +123,12 @@ fn split_icon_path<'a>(icon: &'a str, resource_root: &'a str) -> Option<(&'a str
 
 /// A relative path with only normal components (no `..`, root or drive).
 fn safe_relative(rest: &str) -> Option<PathBuf> {
-    let p = PathBuf::from(rest.replace('\\', "/"));
+    // A drive letter ("C:") is a plain folder name on Linux, so it would
+    // pass the component check there: refuse ':' on every platform.
+    if rest.contains(':') {
+        return None;
+    }
+    let p =PathBuf::from(rest.replace('\\', "/"));
     p.components().all(|c| matches!(c, Component::Normal(_))).then_some(p)
 }
 
