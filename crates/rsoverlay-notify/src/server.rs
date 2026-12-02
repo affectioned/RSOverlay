@@ -42,6 +42,8 @@ pub struct NotifyChannel {
 /// error is logged and the receiver simply never produces.
 pub fn spawn(rt: &tokio::runtime::Handle, cfg: NotifyConfig) -> NotifyChannel {
     let (tx, rx) = mpsc::unbounded_channel();
+    #[cfg(target_os = "linux")]
+    crate::desktop::start(tx.clone());
     rt.spawn(async move {
         if let Err(e) = run(cfg, tx).await {
             warn!("notification server exited: {e:#}");

@@ -14,6 +14,8 @@
 //!
 //! One worker thread samples every [`INTERVAL`]; the UI reads snapshots.
 
+pub mod gpu;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -367,8 +369,8 @@ mod imp {
     }
 }
 
-/// Linux: CPU, RAM and our own footprint from `/proc` (no GPU numbers:
-/// those need each vendor's own interface).
+/// Linux: CPU, RAM and our own footprint from `/proc`; the GPU's load and
+/// video memory from amdgpu's sysfs files or NVML (see `gpu.rs`).
 #[cfg(not(windows))]
 mod imp {
     use super::{cpu_pct, own_cpu_pct, proc, Own, Snapshot, INTERVAL};
@@ -382,6 +384,8 @@ mod imp {
         let mut prev_own = read("/proc/self/stat").and_then(|t| proc::own_ticks(&t));
         let mut prev_wall = std::time::Instant::now();
         let mut wait = std::time::Duration::from_millis(250);
+        #[cfg(target_os = "linux")]
+        let gpu = crate::gpu::Gpu::new();
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(wait);
             wait = INTERVAL;
@@ -402,6 +406,12 @@ mod imp {
                 vram: None,
             };
             prev_own = now_own;
+            #[cfg(target_os = "linux")]
+            if let Some(g) = gpu.read() {
+                snap.gpu_pct = g.busy_pct;
+                snap.vram_used = g.vram_used;
+                snap.vram_total = g.vram_total;
+            }
             if let Ok(mut s) = shared.lock() {
                 *s = snap;
             }

@@ -1,5 +1,7 @@
 //! Microphone recording for voice-to-text: WASAPI shared-mode capture,
-//! converted by Windows to 16 kHz mono float (what Whisper wants).
+//! converted by Windows to 16 kHz mono float (what Whisper wants). On
+//! Linux, `parec` (PulseAudio / PipeWire's pipewire-pulse) does the same
+//! conversion and RSOverlay reads its raw float output.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -28,7 +30,16 @@ pub fn devices() -> Vec<MicDevice> {
         })
     }
     #[cfg(not(windows))]
-    Vec::new()
+    {
+        // Real microphones, not the "Monitor of ..." loopbacks; the id is
+        // the source name `parec -d` takes.
+        crate::pulse::sources()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|d| !d.monitor)
+            .map(|d| MicDevice { id: d.name, name: d.description })
+            .collect()
+    }
 }
 
 /// A recording in progress. Dropping it stops and discards.
@@ -56,10 +67,7 @@ impl Recorder {
                 #[cfg(windows)]
                 let r = imp::record(device.as_deref(), &s, &l).map_err(|e| e.to_string());
                 #[cfg(not(windows))]
-                let r = {
-                    let _ = (device, &s, &l);
-                    Err("microphone capture is Windows-only".to_string())
-                };
+                let r = linux::record(device.as_deref(), &s, &l);
                 d.store(true, Ordering::Release);
                 r
             })
@@ -100,6 +108,67 @@ impl Drop for Recorder {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn peak(s: &[f32]) -> f32 {
     s.iter().fold(0.0f32, |m, v| m.max(v.abs()))
+}
+
+/// Raw little-endian `f32` bytes to samples; a trailing partial sample
+/// is left in `rest` for the next read.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn decode_f32le(rest: &mut Vec<u8>, out: &mut Vec<f32>) {
+    let whole = rest.len() / 4 * 4;
+    out.extend(rest[..whole].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)));
+    rest.drain(..whole);
+}
+
+#[cfg(not(windows))]
+mod linux {
+    use super::{decode_f32le, peak, MAX_SECONDS, RATE};
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    /// Record with `parec` until `stop` is set or [`MAX_SECONDS`] pass.
+    pub(super) fn record(device: Option<&str>, stop: &AtomicBool, level: &AtomicU32) -> Result<Vec<f32>, String> {
+        let mut cmd = Command::new("parec");
+        cmd.args(["--raw", "--format=float32le", "--channels=1", "--latency-msec=50"]).arg(format!("--rate={RATE}"));
+        if let Some(d) = device.filter(|d| !d.is_empty()) {
+            cmd.arg(format!("--device={d}"));
+        }
+        let mut child = cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("couldn't start parec (the pulseaudio-utils package): {e}"))?;
+        let mut pipe = child.stdout.take().ok_or("parec gave no output")?;
+        let max = (RATE * MAX_SECONDS) as usize;
+        let (mut out, mut rest, mut buf) = (Vec::<f32>::with_capacity(RATE as usize * 10), Vec::<u8>::new(), [0u8; 8192]);
+        // A read returns within ~50 ms while the mic is up; `stop` is
+        // checked between reads.
+        while !stop.load(Ordering::Acquire) && out.len() < max {
+            match pipe.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    rest.extend_from_slice(&buf[..n]);
+                    let start = out.len();
+                    decode_f32le(&mut rest, &mut out);
+                    level.store(peak(&out[start..]).min(1.0).to_bits(), Ordering::Relaxed);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    let _ = child.kill();
+                    return Err(format!("reading the microphone: {e}"));
+                }
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        out.truncate(max);
+        if out.is_empty() {
+            return Err("no sound came from the microphone (is parec working, is a microphone selected?)".into());
+        }
+        tracing::info!("mic: {:.1} s recorded", out.len() as f32 / RATE as f32);
+        Ok(out)
+    }
 }
 
 #[cfg(windows)]
@@ -219,6 +288,18 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn raw_floats_decode_and_a_split_sample_waits_for_its_bytes() {
+        let bytes: Vec<u8> = [0.5f32, -1.0].iter().flat_map(|f| f.to_le_bytes()).collect();
+        let (mut rest, mut out) = (bytes[..6].to_vec(), Vec::new());
+        super::decode_f32le(&mut rest, &mut out);
+        assert_eq!((out.as_slice(), rest.len()), (&[0.5f32][..], 2));
+        rest.extend_from_slice(&bytes[6..]);
+        super::decode_f32le(&mut rest, &mut out);
+        assert_eq!(out, [0.5, -1.0]);
+        assert!(rest.is_empty());
+    }
+
     #[test]
     fn peak_is_the_loudest_sample() {
         assert_eq!(super::peak(&[0.1, -0.7, 0.3]), 0.7);
