@@ -11,6 +11,8 @@ pub mod perf;
 pub mod runtime;
 pub mod session;
 pub mod steamvr;
+pub mod sync;
+pub mod sync_schema;
 pub mod update;
 pub mod xso_import;
 

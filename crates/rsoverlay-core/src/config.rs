@@ -33,10 +33,26 @@ pub struct Config {
     pub kb_favourites: crate::kbfav::KbFavourites,
     /// The first-run walkthrough in VR.
     pub tutorial: TutorialCfg,
+    /// Settings sync between a Steam Frame and a PC.
+    pub sync: SyncCfg,
     /// Virtual StreamDeck buttons. Serialized as `[[macros]]` tables.
     /// Must stay the last field: TOML arrays of tables have to follow
     /// every plain table in the document.
     pub macros: Macros,
+}
+
+/// Keep preferences the same on the Steam Frame and the PC (see
+/// [`crate::sync`]). Per device.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncCfg {
+    pub enabled: bool,
+}
+
+impl Default for SyncCfg {
+    fn default() -> Self {
+        SyncCfg { enabled: true }
+    }
 }
 
 /// VR presentation behaviour (XSO-equivalent knobs).
