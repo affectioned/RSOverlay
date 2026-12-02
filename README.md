@@ -377,6 +377,39 @@ goes past Windows' 260-character path limit under a long `target` path
 PC without Vulkan still runs and voice typing uses the CPU. Settings live in
 `%APPDATA%\RSOverlay\` (`config.toml` hot-reloads; `layouts.toml`).
 
+## Settings shared between your Steam Frame and your PC
+
+When a Steam Frame streams your PC's SteamVR, both copies of RSOverlay run.
+While that lasts they find each other on your home network and keep your
+**preferences** the same: theme and accent, wrist toolbar buttons and the
+compact set, keyboard settings and favourites, notifications and per-app
+sounds, laser / pointer and accessibility options, microphone mode,
+gamepad shortcuts, macros, Discord Rich Presence choices and more. Change
+one on either side and the other follows within a few seconds; the newer
+change wins, per setting. The first time the two copies meet, the PC's
+settings are copied to the Frame (the PC is the main setup).
+
+What stays per device: windows, layouts and where things were left in VR,
+capture sources, audio devices, monitor set-up, render scale and frame
+rate, run as administrator, voice typing model / microphone / compute,
+sound pack and wallpaper files, the notification server and update
+options.
+
+- A status line and the switch (**Sync settings between your Steam Frame
+  and PC**, on by default) are in Settings, next to Help.
+- Nothing goes over the internet and there are no accounts. The Frame
+  connects to the PC's address of the Steam Link stream (else the PC
+  answers a broadcast on the local network). Only private network
+  addresses are accepted, messages are size-capped and checked against the
+  settings, and only preferences travel (no tokens, paths or tracking
+  data). There is no pairing code, so anybody on your local network who
+  runs RSOverlay could change your preferences; turn the switch off on a
+  network you don't trust.
+- The PC copy listens on **TCP and UDP port 24317**, and only while a Steam
+  Frame is the connected headset. Windows may ask once whether RSOverlay
+  may use the network: allow it on private networks. Per-setting change
+  times are kept in `sync-state.toml` next to `config.toml`.
+
 ## Privacy and security
 
 - No telemetry. The only things that go online: the update check (one
@@ -388,6 +421,8 @@ PC without Vulkan still runs and voice typing uses the CPU. Settings live in
   Updates; Steam builds leave updates to Steam), the one-time voice typing
   model download from Hugging Face (checked against its SHA-256; your voice
   never leaves your PC), and Discord Rich Presence if you turn it on
+- Settings sync between your Steam Frame and PC stays on your local
+  network (see above)
 - Updates are verified against the release's SHA-256 checksum before
   they're installed
 - The notification API binds `127.0.0.1` only

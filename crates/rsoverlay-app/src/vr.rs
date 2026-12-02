@@ -1174,6 +1174,18 @@ mod imp {
         // survive a restart, hand-edits to config.toml hot-reload.
         let mut persister = crate::preview::ConfigPersister::new(config_path.clone(), config.clone());
         let config_base = config.clone();
+        // Preferences shared with the other copy (Steam Frame <-> PC) while
+        // the Frame streams the PC (rsoverlay_core::sync).
+        let settings_sync = rsoverlay_core::sync::net::Service::start(
+            Arc::new(rsoverlay_core::sync_schema::ConfigHub::new(
+                &rsoverlay_core::sync_schema::SCHEMA,
+                config_path.parent().unwrap_or_else(|| std::path::Path::new(".")),
+            )),
+            rsoverlay_core::sync::Role::this_build(),
+            is_stream_process,
+        );
+        let mut sync_at = Instant::now();
+        let mut sync_frame_headset = false;
         let injector = rsoverlay_input::InputInjector::new().ok();
         // SteamVR Input with XSO-style default bindings; the legacy
         // controller API is the fallback if the manifest can't load.
@@ -1452,7 +1464,27 @@ mod imp {
                     }
                 }
             }
+            if sync_at.elapsed() >= Duration::from_millis(250) {
+                sync_at = Instant::now();
+                let mut cfg = crate::preview::config_from_dev_view(&dev_view, &config_base);
+                settings_sync.set_context(rsoverlay_core::sync::net::Wants {
+                    enabled: cfg.sync.enabled,
+                    streaming,
+                    frame_headset: sync_frame_headset,
+                });
+                // The peer's changes come in through the same path as a
+                // hand-edited config.toml, and are saved right away (also
+                // while hidden for the stream).
+                if settings_sync.hub().exchange(&mut cfg) {
+                    crate::preview::seed_dev_view(&mut dev_view, &cfg, &crate::preview::TestHooks::default());
+                    persister.tick(&crate::preview::config_from_dev_view(&dev_view, &config_base));
+                }
+                dev_view.sync_line = settings_sync.status_line();
+            }
             if streaming {
+                // Hidden for the stream, but settings taken from the PC
+                // copy still get written (the debounce needs ticks).
+                persister.tick(&crate::preview::config_from_dev_view(&dev_view, &config_base));
                 std::thread::sleep(Duration::from_millis(200));
                 continue;
             }
@@ -3989,6 +4021,7 @@ mod imp {
                     last_identity = Some(Instant::now());
                     let id = sys.hmd_identity();
                     if !id.is_empty() {
+                        sync_frame_headset = id.to_lowercase().contains("frame");
                         session.wireless = rsoverlay_core::session::wireless(&id);
                         if id != identity_logged {
                             info!("headset {id:?}: {}", if session.wireless { "wireless, no cable turn counter" } else { "wired, counting cable turns" });
@@ -4080,6 +4113,7 @@ mod imp {
         // write may still be pending, and the session should be exact.
         persister.tick(&crate::preview::config_from_dev_view(&dev_view, &config_base));
         persister.flush();
+        settings_sync.hub().flush();
         // Hold to talk / hold to mute: the mic goes back to how it was.
         dev_view.mic_shutdown();
         if session_pending.is_none() && favorite_pending.is_none() {

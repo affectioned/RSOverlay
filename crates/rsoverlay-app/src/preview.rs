@@ -221,6 +221,7 @@ pub fn seed_dev_view(
     dev.wrist_bg.dim = cfg.appearance.wrist_background_dim.clamp(0.0, 1.0);
     dev.battery_sound = cfg.appearance.battery_sound;
     dev.discord_presence = cfg.appearance.discord_presence;
+    dev.sync_enabled = cfg.sync.enabled;
     dev.steamvr_icons = cfg.appearance.steamvr_icons;
     dev.discord = cfg.discord.clone();
     // Older configs get the plug & play update defaults once.
@@ -480,6 +481,7 @@ pub fn config_from_dev_view(
     out.appearance.wrist_background_dim = dev.wrist_bg.dim;
     out.appearance.battery_sound = dev.battery_sound;
     out.appearance.discord_presence = dev.discord_presence;
+    out.sync.enabled = dev.sync_enabled;
     out.appearance.steamvr_icons = dev.steamvr_icons;
     out.placement.anchor = match dev.placement.anchor {
         UiAnchor::Wrist => PlacementAnchor::Wrist,

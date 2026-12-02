@@ -332,6 +332,10 @@ pub struct DevView {
     pub toasts_external: bool,
     /// Settings › Discord: show RSOverlay on the Discord profile.
     pub discord_presence: bool,
+    /// Settings › Help: sync preferences between a Steam Frame and a PC,
+    /// and the status line the VR app keeps fresh.
+    pub sync_enabled: bool,
+    pub sync_line: String,
     /// Wrist background image (Settings › Wrist toolbar).
     pub wrist_bg: crate::backgrounds::WristBackground,
     /// Gamepad shortcuts (Settings › Gamepad).
@@ -551,6 +555,8 @@ impl Default for DevView {
             notif: NotificationPrefs::default(),
             toasts_external: false,
             discord_presence: false,
+            sync_enabled: true,
+            sync_line: String::new(),
             vr_perf: None,
             session: None,
             session_reset: false,
@@ -1199,6 +1205,8 @@ impl DevView {
                     }
                     15 => {
                         help_card(ui, &mut self.tutorial, accent);
+                        ui.add_space(theme::GUTTER);
+                        sync_card(ui, &mut self.sync_enabled, &self.sync_line, accent);
                         Some("help")
                     }
                     16 => {
@@ -1688,6 +1696,8 @@ impl DevView {
                     r.add_space(theme::GUTTER);
                     help_card(r, &mut self.tutorial, accent);
                     r.add_space(theme::GUTTER);
+                    sync_card(r, &mut self.sync_enabled, &self.sync_line, accent);
+                    r.add_space(theme::GUTTER);
                     discord_card(r, &mut self.discord_presence, &mut self.discord, accent);
                     r.add_space(theme::GUTTER);
                     let snap = self.system.snapshot();
@@ -1732,6 +1742,21 @@ fn help_card(ui: &mut egui::Ui, tutorial: &mut crate::tutorial::Tutorial, accent
         } else if ui.add(egui::Button::new(egui::RichText::new("Show the tutorial again").color(accent)).min_size(egui::vec2(ui.available_width(), 36.0))).clicked() {
             tutorial.start();
         }
+    });
+}
+
+/// Settings sync between a Steam Frame and a PC: the switch and what it's doing.
+fn sync_card(ui: &mut egui::Ui, enabled: &mut bool, line: &str, accent: egui::Color32) {
+    theme::card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_header(ui, icons::SETTINGS, "Steam Frame and PC", accent);
+        ui.add_space(6.0);
+        ui.checkbox(enabled, "Sync settings between your Steam Frame and PC").on_hover_text(
+            "While the Frame streams your PC, both copies of RSOverlay find each other on your home network and keep your preferences the same (theme, wrist buttons, keyboard, notifications, laser and more). Windows, capture, audio devices and performance settings stay per device. Nothing leaves your network.",
+        );
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(if line.is_empty() { "Not connected" } else { line }).size(theme::SIZE_CAPTION + 1.0).color(theme::FG_MUTED));
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
     });
 }
 
