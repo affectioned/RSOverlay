@@ -550,7 +550,7 @@ impl Default for DevView {
             pending_sounds: Vec::new(),
             notif: NotificationPrefs::default(),
             toasts_external: false,
-            discord_presence: true,
+            discord_presence: false,
             vr_perf: None,
             session: None,
             session_reset: false,

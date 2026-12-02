@@ -653,7 +653,7 @@ impl Default for Appearance {
             wrist_background: String::new(),
             wrist_background_dim: 0.55,
             battery_sound: true,
-            discord_presence: true,
+            discord_presence: false,
             steamvr_icons: true,
         }
     }

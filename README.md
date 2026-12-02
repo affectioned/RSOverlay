@@ -224,7 +224,7 @@ SteamVR. There are no release downloads yet: build it from source
   low-battery alerts and an optional VRChat avatar parameter (OSC)
 - VRChat OSC chatbox, including "share now playing"
 - Macros, night light (the interface is English for now; translations are planned)
-- Discord Rich Presence ("In VR · 3 windows open", headset battery,
+- Discord Rich Presence (off by default; "In VR · 3 windows open", headset battery,
   optionally your music), switched on / off live in Settings › Discord
 - Custom sounds for typing and every alert: drop in your own WAVs
   ([how-to](docs/SOUNDS.md))
