@@ -340,6 +340,12 @@ pub struct VrState {
     pub dash_pinned: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dash_pose: Option<[[f32; 4]; 3]>,
+    /// Dashboard / keyboard width, metres, after an edge resize. `None` =
+    /// default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dash_width: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kb_width: Option<f32>,
 }
 
 /// VR toast placement and the sound each alert plays.

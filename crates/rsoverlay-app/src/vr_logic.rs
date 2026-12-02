@@ -1062,6 +1062,17 @@ pub(crate) fn edge_resize_scale(h: EdgeHandle, size: (f32, f32), target: (f32, f
     (((target.0 - ax) * vx + (target.1 - ay) * vy) / len2).max(0.0)
 }
 
+/// Width limits for an edge resize, metres: the dashboard keeps its bar
+/// and pages usable, the keyboard its keys.
+pub(crate) const DASH_WIDTH_RANGE: (f32, f32) = (0.40, 2.5);
+pub(crate) const KB_WIDTH_RANGE: (f32, f32) = (0.30, 1.6);
+
+/// New width for dragging `h` to `target` on a panel `size` (w, h)
+/// metres, kept inside `range`.
+pub(crate) fn edge_resize_width(h: EdgeHandle, size: (f32, f32), target: (f32, f32), range: (f32, f32)) -> f32 {
+    (size.0 * edge_resize_scale(h, size, target)).clamp(range.0, range.1)
+}
+
 /// The panel's pose after scaling by `s` about the point opposite the
 /// handle: that rim point stays where it is in the world, the handle's
 /// side follows the hand.
@@ -1204,6 +1215,27 @@ mod sim {
         // Bottom corner beside the toolbar's X: outside the quad only.
         assert_eq!(edge_handle_at((hw - 0.03, -hh + 0.01), size), None);
         assert_eq!(edge_handle_at((hw + 0.01, -hh + 0.03), size), Some(EdgeHandle { hx: 1, hy: -1 }));
+    }
+
+    #[test]
+    fn dashboard_edge_resize_clamps_and_keeps_the_opposite_corner() {
+        let size = (0.85, 0.53125);
+        let br = EdgeHandle { hx: 1, hy: -1 };
+        let (cx, cy) = edge_handle_point(br, size);
+        // Dragged far out: capped at the maximum; far in: at the minimum.
+        assert_eq!(edge_resize_width(br, size, (cx + 5.0, cy - 5.0), DASH_WIDTH_RANGE), DASH_WIDTH_RANGE.1);
+        assert_eq!(edge_resize_width(br, size, (-cx, -cy), DASH_WIDTH_RANGE), DASH_WIDTH_RANGE.0);
+        // A grown dashboard: the top-left corner stays put in the world.
+        let pose = Affine3A::from_translation(glam::Vec3::new(0.2, 1.5, -0.7));
+        let w = edge_resize_width(br, size, (cx + 0.3, cy - 0.3 * size.1 / size.0), DASH_WIDTH_RANGE);
+        assert!(w > size.0 && w < DASH_WIDTH_RANGE.1);
+        let np = edge_resized_pose(&pose, br, size, w / size.0);
+        let corner = |p: &Affine3A, s: (f32, f32)| p.transform_point3a(Vec3A::new(-s.0 / 2.0, s.1 / 2.0, 0.0));
+        let nsize = (w, w * size.1 / size.0);
+        assert!((corner(&pose, size) - corner(&np, nsize)).length() < 1e-5);
+        // The keyboard has its own, tighter limits.
+        assert_eq!(edge_resize_width(br, size, (-cx, -cy), KB_WIDTH_RANGE), KB_WIDTH_RANGE.0);
+        assert_eq!(edge_resize_width(br, size, (cx + 5.0, cy - 5.0), KB_WIDTH_RANGE), KB_WIDTH_RANGE.1);
     }
 
     #[test]

@@ -126,6 +126,8 @@ enum Preset {
     ResizeDrag,
     /// The handle at the bottom-right corner, beside the toolbar's X (not in `ALL`).
     ResizeX,
+    /// The same handle outside the dashboard's corner (not in `ALL`).
+    DashResize,
     /// The first-run tutorial card on step 1-6 (`--scene tutorial-3`), with
     /// what that step is about around it (not in `ALL`).
     Tutorial(u8),
@@ -151,6 +153,7 @@ impl Preset {
             "resize" => Self::Resize,
             "resize-drag" => Self::ResizeDrag,
             "resize-x" => Self::ResizeX,
+            "dash-resize" => Self::DashResize,
             t if t.starts_with("tutorial") => {
                 let step = t.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(1);
                 Self::Tutorial(step.clamp(1, rsoverlay_ui::tutorial::STEPS as u8))
@@ -177,6 +180,7 @@ impl Preset {
             Self::Resize => "resize",
             Self::ResizeDrag => "resize-drag",
             Self::ResizeX => "resize-x",
+            Self::DashResize => "dash-resize",
             Self::Tutorial(_) => "tutorial",
         }
     }
@@ -185,6 +189,7 @@ impl Preset {
     fn camera(self) -> (f32, f32, f32) {
         match self {
             Self::Work | Self::Crop | Self::CropEdit | Self::Resize | Self::ResizeDrag | Self::ResizeX => (0.0, -0.20, -0.42),
+            Self::DashResize => (-0.10, -0.16, -0.18),
             Self::Gaming => (-0.02, -0.32, -0.05),
             Self::Social => (0.0, -0.30, -0.36),
             Self::Dashboard => (-0.10, -0.16, -0.18),
@@ -303,6 +308,11 @@ impl Preset {
                 5 => vec![card(5, NEXT), keyboard(arc(-6.0, 0.48, 1.16), None)],
                 _ => vec![card(6, NEXT), dash(Page::Home, -42.0, 0.72, 1.48, None)],
             },
+            Self::DashResize => {
+                let mut d = dash(Page::Home, 0.0, 0.72, 1.48, None);
+                with_handle(&mut d, 1, 1, false);
+                vec![widget(vec![WidgetKind::System, WidgetKind::NowPlaying], -40.0, 0.75, 1.52), d]
+            }
             Self::ResizeX => {
                 let mut editor = window(MockApp::Editor, 0.0, 1.05, 1.60, 0.9, None);
                 with_handle(&mut editor, 1, -1, false);
