@@ -1,7 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect x="8" y="8" width="1008" height="1008" rx="232" fill="#0B0B0D"/>
-  <rect x="9.5" y="9.5" width="1005" height="1005" rx="230.5" fill="none" stroke="#2A2A2F" stroke-width="3"/>
-  <rect x="208" y="232" width="380" height="290" rx="56" fill="none" stroke="#E88FA2" stroke-opacity="0.22" stroke-width="40"/>
-  <rect x="322" y="367" width="380" height="290" rx="56" fill="#0B0B0D" stroke="#E88FA2" stroke-opacity="0.5" stroke-width="40"/>
-  <rect x="436" y="502" width="380" height="290" rx="56" fill="#0B0B0D" stroke="#E88FA2" stroke-width="40"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+<clipPath id="front"><rect x="0" y="614.4" width="1024" height="409.6"/></clipPath>
+<mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="#fff"/><circle cx="512.0" cy="605.1" r="74.5" fill="#000"/><rect x="299.0" y="393.2" width="426.0" height="18.4" fill="#000"/></mask>
+</defs>
+<rect x="8" y="8" width="1008" height="1008" rx="232" fill="#0B0B0D" stroke="#2A2A2F" stroke-width="3"/>
+<path d="M102.4 614.4a409.6 133.1 0 1 0 819.2 0a409.6 133.1 0 1 0 -819.2 0ZM137.2 614.4a374.8 98.3 0 1 0 749.6 0a374.8 98.3 0 1 0 -749.6 0Z" fill="#E88FA2" fill-opacity="0.47" fill-rule="evenodd"/>
+<rect x="173.5" y="398.3" width="71.3" height="104.4" rx="31.3" fill="#0B0B0D"/>
+<rect x="779.3" y="398.3" width="71.3" height="104.4" rx="31.3" fill="#0B0B0D"/>
+<rect x="215.0" y="276.5" width="593.9" height="348.2" rx="118.4" fill="#0B0B0D"/>
+<g mask="url(#cut)">
+<rect x="208.5" y="407.6" width="63.9" height="86.0" rx="25.8" fill="#E88FA2"/>
+<rect x="751.6" y="407.6" width="63.9" height="86.0" rx="25.8" fill="#E88FA2"/>
+<rect x="245.8" y="307.2" width="532.5" height="286.7" rx="97.5" fill="#E88FA2"/>
+</g>
+<path d="M102.4 614.4a409.6 133.1 0 1 0 819.2 0a409.6 133.1 0 1 0 -819.2 0ZM137.2 614.4a374.8 98.3 0 1 0 749.6 0a374.8 98.3 0 1 0 -749.6 0Z" fill="#E88FA2" fill-rule="evenodd" clip-path="url(#front)"/>
 </svg>
