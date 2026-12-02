@@ -28,11 +28,14 @@ pub struct MirrorHandle {
     pub cursor: Option<egui::Vec2>,
     /// A real window whose size we may change (not a monitor).
     pub resizable: bool,
+    /// Linux: why the real window can't be resized from VR on this desktop
+    /// (or a catch when it can), shown in the window menu.
+    pub resize_note: Option<&'static str>,
 }
 
 impl MirrorHandle {
     pub fn full(id: egui::TextureId, width: u32, height: u32) -> Self {
-        Self { id, width, height, uv: egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), cursor: None, resizable: false }
+        Self { id, width, height, uv: egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), cursor: None, resizable: false, resize_note: None }
     }
 }
 
@@ -136,6 +139,10 @@ pub struct SourcePicker {
     /// Linux: the desktop portal can share screens and windows (set by
     /// the app). Windows lists everything itself and leaves this false.
     pub share_available: bool,
+    /// Linux: the desktop portal itself is there, so "Share a screen or
+    /// window…" has something to open (on an X11 session without one the
+    /// windows are listed directly).
+    pub share_portal: bool,
     /// Linux: "Share a screen or window…" was pressed; the app opens the
     /// portal's picker and clears it.
     pub share_request: bool,

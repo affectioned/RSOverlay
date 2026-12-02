@@ -656,7 +656,7 @@ pub fn run(
                                         let _ = window_panel::crop_bar(ui, bar, true, accent);
                                     } else {
                                         let mut opacity = 1.0;
-                                        let menu = window_panel::WindowMenu { resizable: true, smooth: false, tilt: Some(false), snap: Some(true), switch: true, crop: Some(true) };
+                                        let menu = window_panel::WindowMenu { resizable: true, resize_note: None, smooth: false, tilt: Some(false), snap: Some(true), switch: true, crop: Some(true) };
                                         let _ = window_panel::toolbar(ui, bar, app.title(), None, Attach::World, false, None, Some(menu), Some(&mut opacity), accent);
                                     }
                                 });
@@ -668,7 +668,7 @@ pub fn run(
                                     let body = egui::Rect::from_min_max(full.min, egui::pos2(full.right(), bar.top() - 6.0));
                                     app.paint(ui, body);
                                     let mut opacity = 1.0;
-                                    let _ = window_panel::toolbar(ui, bar, app.title(), None, Attach::World, false, None, Some(window_panel::WindowMenu { resizable: true, smooth: false, tilt: Some(false), snap: Some(true), switch: true, crop: Some(false) }), Some(&mut opacity), accent);
+                                    let _ = window_panel::toolbar(ui, bar, app.title(), None, Attach::World, false, None, Some(window_panel::WindowMenu { resizable: true, resize_note: None, smooth: false, tilt: Some(false), snap: Some(true), switch: true, crop: Some(false) }), Some(&mut opacity), accent);
                                 });
                             }
                         }

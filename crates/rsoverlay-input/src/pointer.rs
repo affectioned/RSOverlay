@@ -33,11 +33,18 @@ mod linux {
     /// Where the last move went; buttons and the wheel follow it.
     const VIA_PORTAL: u8 = 1;
     const VIA_UINPUT: u8 = 2;
+    const VIA_X11: u8 = 3;
     static MODE: AtomicU8 = AtomicU8::new(0);
 
     pub fn move_to(mon: &MonitorGeom, px: i32, py: i32) -> Result<()> {
         if mon.stream == 0 {
             bail!("there is no shared screen or window to point at");
+        }
+        // An X11 source (no portal): XTest, at the source's own place on the screen.
+        if mon.stream & rsoverlay_capture::ewmh::X11_STREAM != 0 {
+            rsoverlay_capture::x11::input::motion(mon.origin_x.saturating_add(px), mon.origin_y.saturating_add(py))?;
+            MODE.store(VIA_X11, Ordering::Relaxed);
+            return Ok(());
         }
         if rsoverlay_capture::pointer::motion(mon.stream, px, py, mon.width, mon.height) {
             MODE.store(VIA_PORTAL, Ordering::Relaxed);
@@ -60,6 +67,14 @@ mod linux {
         match MODE.load(Ordering::Relaxed) {
             VIA_PORTAL if rsoverlay_capture::pointer::button(portal_code, down) => Ok(()),
             VIA_UINPUT => dev::send(&evdev::batch_bytes(&[(key, down)])),
+            VIA_X11 => rsoverlay_capture::x11::input::button(
+                match btn {
+                    MouseButton::Left => 1,
+                    MouseButton::Middle => 2,
+                    MouseButton::Right => 3,
+                },
+                down,
+            ),
             _ => bail!("no pointer to press a button on"),
         }
     }
@@ -73,7 +88,7 @@ mod linux {
                 }
                 bail!("the portal session is gone")
             }
-            VIA_UINPUT => {
+            VIA_UINPUT | VIA_X11 => {
                 static REST: Mutex<[i32; 2]> = Mutex::new([0; 2]);
                 let n = {
                     let mut r = REST.lock().map_err(|_| anyhow!("wheel state poisoned"))?;
@@ -82,7 +97,11 @@ mod linux {
                 if n == 0 {
                     return Ok(());
                 }
-                dev::send(&evdev::wheel_bytes(n, horizontal))
+                if MODE.load(Ordering::Relaxed) == VIA_X11 {
+                    rsoverlay_capture::x11::input::wheel(n, horizontal)
+                } else {
+                    dev::send(&evdev::wheel_bytes(n, horizontal))
+                }
             }
             _ => bail!("no pointer to scroll"),
         }

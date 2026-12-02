@@ -140,9 +140,17 @@ pub fn window_thumbnail(hwnd: isize, max_w: u32) -> Option<(u32, u32, Vec<u8>)> 
     }
 }
 
+/// Linux: X11 windows (the portal's shares have no stills to take).
 #[cfg(not(windows))]
 pub fn window_thumbnail(_hwnd: isize, _max_w: u32) -> Option<(u32, u32, Vec<u8>)> {
-    None
+    #[cfg(target_os = "linux")]
+    {
+        crate::x11::thumbnail(crate::ewmh::xid_of(_hwnd)?, _max_w)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
 #[cfg(test)]

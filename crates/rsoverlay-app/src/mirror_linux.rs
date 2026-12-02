@@ -78,13 +78,31 @@ impl GpuMirror {
     pub fn handle(&self) -> MirrorHandle {
         let (w, h) = self.live_size();
         let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(w as f32 / self.mirror.width as f32, h as f32 / self.mirror.height as f32));
-        // Streams are asked to carry the cursor in the picture.
-        MirrorHandle { id: self.tex_id, width: w, height: h, uv, cursor: None, resizable: false }
+        // Portal streams carry the cursor in the picture; X11 sources
+        // report where it is. A window's real size is ours to change only
+        // where the desktop allows it (X11 EWMH, KWin on KDE Wayland).
+        let hwnd = self.window_hwnd();
+        let note = hwnd.and_then(rsoverlay_capture::window::move_note);
+        let caveat = hwnd.and_then(rsoverlay_capture::window::move_caveat);
+        MirrorHandle {
+            id: self.tex_id,
+            width: w,
+            height: h,
+            uv,
+            cursor: self.cap.cursor().map(|(x, y)| egui::vec2(x, y)),
+            resizable: hwnd.is_some() && note.is_none(),
+            resize_note: note.or(caveat),
+        }
     }
 
     /// Where the laser's pixels land: the stream, in its own pixels.
     pub fn geom(&self) -> Option<MonitorGeom> {
         let (width, height) = self.live_size();
+        // X11 sources sit at their own place on the screen (windows move).
+        if self.cap.node_id & rsoverlay_capture::ewmh::X11_STREAM != 0 {
+            let (x, y, _, _) = rsoverlay_capture::wm::source_rect(self.cap.id)?;
+            return Some(MonitorGeom { origin_x: x, origin_y: y, width, height, stream: self.cap.node_id });
+        }
         Some(MonitorGeom { origin_x: 0, origin_y: 0, width, height, stream: self.cap.node_id })
     }
 

@@ -50,4 +50,7 @@ pipewire = ["dep:pipewire"]
 # The XDG desktop portal (ScreenCast + RemoteDesktop) over D-Bus.
 zbus = "5"
 libc = "0.2"
+# X11 without the portal: window list, EWMH move/resize, XComposite + MIT-SHM
+# capture, XTest mouse. Pure Rust (no libxcb).
+x11rb = { version = "0.13", default-features = false, features = ["composite", "damage", "randr", "shm", "xtest"] }
 pipewire = { version = "0.10", optional = true }

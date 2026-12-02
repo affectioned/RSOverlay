@@ -183,6 +183,7 @@ pub fn show(
         // real windows Windows lets us touch.
         let menu = mirror.map(|m| WindowMenu {
             resizable: m.resizable && !input_blocked,
+            resize_note: m.resize_note,
             smooth,
             tilt,
             snap,
@@ -302,6 +303,8 @@ mod snap_tests {
 pub struct WindowMenu {
     /// A real window we may resize (Size presets).
     pub resizable: bool,
+    /// Why sizes aren't offered (or a catch), see `MirrorHandle::resize_note`.
+    pub resize_note: Option<&'static str>,
     /// "Keep smooth when not looking" is on.
     pub smooth: bool,
     /// Tilt pill: panels rotate with the controller while held (Some =
@@ -468,6 +471,15 @@ fn window_menu(ui: &mut egui::Ui, m: WindowMenu) -> (Option<(u32, u32)>, bool, b
                     ui.close_menu();
                 }
             }
+            if let Some(note) = m.resize_note {
+                ui.set_max_width(300.0);
+                ui.add(egui::Label::new(theme::caption(note)).wrap(true));
+            }
+        } else if let Some(note) = m.resize_note {
+            ui.separator();
+            ui.label(theme::caption("Resize the real window"));
+            ui.set_max_width(300.0);
+            ui.add(egui::Label::new(theme::body_muted(note)).wrap(true));
         }
     })
     .response
@@ -605,12 +617,12 @@ pub fn source_grid(ui: &mut egui::Ui, sources: &mut SourcePicker, open: &[Captur
         ui.label(theme::body_muted("Pick a window or monitor — it opens floating in front of you. Grip to carry it, dock it from its toolbar."));
     }
     ui.add_space(theme::GUTTER);
-    if sources.share_available {
+    if sources.share_portal {
         share_row(ui, sources, accent);
         ui.add_space(theme::GUTTER);
     }
     if sources.choices.is_empty() {
-        let hint = if sources.share_available { "Nothing is shared yet: press the button above and pick a screen or window." } else { "looking for windows…" };
+        let hint = if sources.share_portal { "Nothing is shared yet: press the button above and pick a screen or window." } else { "looking for windows…" };
         ui.label(theme::body_muted(hint));
         return;
     }

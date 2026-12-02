@@ -12,6 +12,7 @@
 //! `portal.rs` (tested everywhere); this file is the part that needs a
 //! desktop to run.
 
+use crate::ewmh;
 use crate::frames::FrameSlot;
 use crate::portal::{self, GrantStore, PointerOp, SourceKind, StreamInfo};
 use anyhow::{anyhow, bail, Context, Result};
@@ -139,7 +140,7 @@ fn parse_streams(results: &HashMap<String, OwnedValue>) -> Vec<StreamInfo> {
         let st = get("source_type").and_then(|v| u32_of(&v));
         let pos = get("position").and_then(|v| pair_of(&v));
         let size = get("size").and_then(|v| pair_of(&v));
-        let id = get("id").and_then(|v| string_of(&v));
+        let id = get("id").and_then(|v| string_of(&v)).or_else(|| get("mapping_id").and_then(|v| string_of(&v)));
         out.push(StreamInfo::from_parts(node, st, pos, size, id));
     }
     out
@@ -301,6 +302,8 @@ pub struct Shared {
     pub node_id: u32,
     pub position: Option<(i32, i32)>,
     pub size: Option<(u32, u32)>,
+    /// The portal's own id for the source (KDE: maybe the window's KWin id).
+    pub mapping: Option<String>,
 }
 
 struct Entry {
@@ -331,12 +334,41 @@ pub fn busy() -> bool {
 }
 
 /// Everything shared and still alive, screens first in the order they
-/// were granted.
+/// were granted. On an X11 session the open windows are always there too
+/// (no dialog to pick them), and so are the screens when the desktop has
+/// no portal to share them through.
 pub fn shared() -> Vec<Shared> {
-    let Ok(e) = ENTRIES.lock() else { return Vec::new() };
-    let mut v: Vec<Shared> = e.iter().map(|e| e.info.clone()).collect();
+    let mut v: Vec<Shared> = match ENTRIES.lock() {
+        Ok(e) => e.iter().map(|e| e.info.clone()).collect(),
+        Err(_) => Vec::new(),
+    };
     v.sort_by_key(|s| (s.kind == SourceKind::Window, s.id));
+    if crate::x11::usable() {
+        v.extend(x11_sources(!portal_available()));
+    }
     v
+}
+
+/// The X11 screens (when asked) and windows as shared entries; their ids
+/// are in the X11 ranges of `ewmh`, and their stream is `X11_STREAM`.
+fn x11_sources(screens: bool) -> Vec<Shared> {
+    let mut out = Vec::new();
+    if screens {
+        for (i, m) in crate::x11::list_monitors().unwrap_or_default().into_iter().enumerate() {
+            let (x, y, w, h) = m.rect;
+            let label = if m.name.is_empty() { format!("Screen {} ({w}×{h})", i + 1) } else { format!("{} ({w}×{h})", m.name) };
+            out.push(Shared { id: ewmh::monitor_id(i), label, kind: SourceKind::Monitor, node_id: ewmh::X11_STREAM, position: Some((x, y)), size: Some((w, h)), mapping: None });
+        }
+    }
+    for w in crate::x11::list_windows().unwrap_or_default() {
+        out.push(Shared { id: ewmh::window_id(w.xid), label: w.title, kind: SourceKind::Window, node_id: ewmh::X11_STREAM, position: None, size: None, mapping: None });
+    }
+    out
+}
+
+/// One portal share by id (for matching it to a window on KDE).
+pub fn shared_info(id: isize) -> Option<Shared> {
+    ENTRIES.lock().ok()?.iter().find(|e| e.info.id == id).map(|e| e.info.clone())
 }
 
 fn find(id: isize) -> Option<(Shared, Arc<Session>)> {
@@ -371,7 +403,7 @@ fn register(session: Session) -> usize {
             }
         };
         entries.push(Entry {
-            info: Shared { id: NEXT_ID.fetch_add(1, Ordering::Relaxed) as isize, label, kind: s.kind, node_id: s.node_id, position: s.position, size: s.size },
+            info: Shared { id: NEXT_ID.fetch_add(1, Ordering::Relaxed) as isize, label, kind: s.kind, node_id: s.node_id, position: s.position, size: s.size, mapping: s.id.clone() },
             session: session.clone(),
         });
     }
@@ -380,10 +412,16 @@ fn register(session: Session) -> usize {
 
 // --- availability -------------------------------------------------------------
 
-/// Can this machine share its desktop: a desktop session with the portal
-/// (not the Steam Frame's gamescope). Checked at most every 30 s once it
-/// failed, so the UI can ask every frame.
+/// Can this machine capture its desktop at all: through the portal, or
+/// (on an X11 session) straight from the X server.
 pub fn available() -> bool {
+    portal_available() || crate::x11::usable()
+}
+
+/// Can this machine share its desktop through the portal: a desktop
+/// session with the portal (not the Steam Frame's gamescope). Checked at
+/// most every 30 s once it failed, so the UI can ask every frame.
+pub fn portal_available() -> bool {
     static CACHE: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
     if portal::in_gamescope(|k| std::env::var(k).ok()) {
         return false;
@@ -435,6 +473,7 @@ pub fn report() -> String {
     }
     let _ = writeln!(out, "PipeWire frames: {}", if cfg!(feature = "pipewire") { "built in" } else { "not in this build (cargo feature pipewire)" });
     let _ = writeln!(out, "saved screens: {}", GrantStore::load(&store_path()).grants.len());
+    out.push_str(&crate::x11::report());
     out
 }
 
@@ -532,6 +571,9 @@ pub struct LinuxCapture {
     pub node_id: u32,
     /// Size of the first frame (`0 x 0` when none arrived in time).
     pub first_size: (u32, u32),
+    /// Where the pointer is in the picture, for sources whose frames come
+    /// without it (X11): see `ewmh::unpack_cursor`.
+    cursor: Option<Arc<std::sync::atomic::AtomicU64>>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -541,6 +583,9 @@ impl LinuxCapture {
     /// frame so the texture can be sized from it. `max` is the largest
     /// frame the caller's texture can hold.
     pub fn start(id: isize, max: (usize, usize)) -> Result<Self> {
+        if let Some(x) = crate::x11cap::start(id, max)? {
+            return Ok(Self { first_size: x.first_size, slot: x.slot, id, node_id: ewmh::X11_STREAM, cursor: Some(x.cursor), stop: x.stop, thread: Some(x.thread) });
+        }
         let (info, session) = find(id).ok_or_else(|| anyhow!("that screen or window isn't shared any more"))?;
         let slot = Arc::new(FrameSlot::default());
         let stop = Arc::new(AtomicBool::new(false));
@@ -555,7 +600,14 @@ impl LinuxCapture {
             unshare(id);
             bail!("{} stopped before sending a picture", info.label);
         }
-        Ok(Self { first_size: slot.size(), slot, id, node_id: info.node_id, stop, thread: Some(thread) })
+        Ok(Self { first_size: slot.size(), slot, id, node_id: info.node_id, cursor: None, stop, thread: Some(thread) })
+    }
+
+    /// The pointer's place in the picture (`0..1` each way), when this
+    /// source reports it (X11 sources do; PipeWire streams carry the cursor
+    /// in the picture).
+    pub fn cursor(&self) -> Option<(f32, f32)> {
+        ewmh::unpack_cursor(self.cursor.as_ref()?.load(Ordering::Relaxed))
     }
 
     pub fn stop(&mut self) {

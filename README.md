@@ -103,9 +103,24 @@ compiler), or ask in an issue.
   (needs `libpipewire-0.3` at run time). The laser moves and clicks the
   real mouse through the portal's RemoteDesktop (a uinput absolute pointer
   when the portal has none; that one only aims at shared screens), crop
-  included. Windows can't be moved or resized from VR on Linux, and a
-  shared window stops when it closes. Not on the Steam Frame itself (no
-  desktop portal under gamescope): the Desktop page says so.
+  included. A shared window stops when it closes. Not on the Steam Frame
+  itself (no desktop portal under gamescope): the Desktop page says so.
+- **Moving and resizing the real window from VR** (the window menu's
+  *Resize the real window* sizes, and layouts putting windows back):
+  *X11 sessions* work through the window manager (EWMH), for windows picked
+  from the open-windows list. *KDE Plasma on Wayland* works through a small
+  KWin script over D-Bus for windows you shared through the portal (it
+  finds the window by its size, so two windows of the same size can't be
+  told apart; sizes only, layouts don't restore positions there).
+  *GNOME on Wayland and other compositors* give apps no way to do this: the
+  window menu says so instead of offering sizes.
+- **No portal on an X11 session** (a minimal window manager without
+  xdg-desktop-portal): the Desktop page lists the open windows and screens
+  by itself, captured straight from the X server (XComposite per window,
+  MIT-SHM, XDamage; needs no extra library) and the laser clicks through
+  XTest. Windows are listed on every X11 session; the screens only when the
+  portal is missing (with a portal, *Share a screen or window…* stays the
+  way in). Needs a 24-bit-colour X server with the Composite extension.
 - **Desktop notifications:** Settings › Notifications › *Show my desktop's
   notifications in VR* (off by default) relays what apps show through
   `org.freedesktop.Notifications` as toasts, with the same per-app mute and
