@@ -161,6 +161,30 @@ pub fn open(vr: &OpenVr) -> Result<GpuCtx> {
     if !missing.is_empty() {
         bail!("the Vulkan driver lacks device extensions SteamVR needs: {missing:?}");
     }
+    // Zero-copy capture: DMA-BUF import. Only when the GPU has all of it
+    // (and Vulkan 1.1); otherwise screens come through shared memory.
+    // SAFETY: `phd` came from this live instance.
+    let api = unsafe { raw_instance.get_physical_device_properties(phd) }.api_version;
+    let dma = if api >= vk::API_VERSION_1_1 {
+        rsoverlay_capture::dmabuf::device_extensions_to_enable(|n| CString::new(n).is_ok_and(|c| caps.supports_extension(&c)))
+    } else {
+        None
+    };
+    let dma_on = match dma {
+        Some(names) => {
+            let names: Vec<String> = names.into_iter().map(str::to_owned).collect();
+            let missing = merge_extensions(&mut dev_exts, &names, |n| caps.supports_extension(n));
+            if !missing.is_empty() {
+                tracing::warn!("DMA-BUF import: driver lacks {missing:?}");
+            }
+            missing.is_empty()
+        }
+        None => {
+            tracing::info!("DMA-BUF import: not available on this GPU, screens use shared memory");
+            false
+        }
+    };
+    crate::dmabuf_import::ENABLED.store(dma_on, std::sync::atomic::Ordering::Release);
     let mut phd_features = exposed
         .adapter
         .physical_device_features(&dev_exts, features);

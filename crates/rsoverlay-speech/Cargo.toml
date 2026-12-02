@@ -12,9 +12,10 @@ tracing.workspace = true
 rsoverlay-core.workspace = true
 
 # Voice typing: whisper.cpp with its Vulkan backend on Windows. On Linux it
-# is the CPU backend only, behind the `whisper` feature: it needs cmake, a
-# C++ compiler and libclang to build, which the zig cross check doesn't
-# have; native CI and the release build turn it on.
+# is behind the `whisper` feature (CPU backend; needs cmake, a C++ compiler
+# and libclang to build, which the zig cross check doesn't have) and, for
+# the GPU, `vulkan` on top (libvulkan-dev and glslc as well). Native CI and
+# the release build turn them on.
 [target.'cfg(windows)'.dependencies]
 whisper-rs = { version = "0.16", default-features = false, features = ["tracing_backend", "vulkan"] }
 whisper-rs-sys = { version = "0.15", default-features = false }
@@ -22,9 +23,13 @@ whisper-rs-sys = { version = "0.15", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
 whisper-rs = { version = "0.16", default-features = false, features = ["tracing_backend"], optional = true }
 whisper-rs-sys = { version = "0.15", default-features = false, optional = true }
+# Is there a Vulkan loader (dlopen) before whisper.cpp touches it.
+libc = "0.2"
 
 [features]
 whisper = ["dep:whisper-rs", "dep:whisper-rs-sys"]
+# Linux: whisper.cpp's Vulkan backend too, so voice typing can use the GPU.
+vulkan = ["whisper", "whisper-rs/vulkan"]
 
 [dev-dependencies]
 tracing-subscriber.workspace = true

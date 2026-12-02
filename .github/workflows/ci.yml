@@ -72,7 +72,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
             libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers \
-            libpipewire-0.3-dev libclang-dev cmake pkg-config
+            libpipewire-0.3-dev libclang-dev cmake pkg-config \
+            libvulkan-dev glslc
       - name: Build
         run: cargo build --workspace --all-targets --locked
       # Tests that need SteamVR or a live desktop are #[ignore]d.
@@ -82,9 +83,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Clippy (Steam build)
         run: cargo clippy -p rsoverlay-app --features steam --locked -- -D warnings
-      # What the release ships: PipeWire capture compiled in.
-      - name: Clippy (PipeWire capture, whisper voice typing)
-        run: cargo clippy -p rsoverlay-app --features pipewire,whisper --all-targets --locked -- -D warnings
+      # What the release ships: PipeWire capture, and voice typing with
+      # whisper.cpp's Vulkan backend (libvulkan-dev + glslc above; clippy
+      # runs the build script, so this compiles whisper.cpp and its shaders).
+      - name: Clippy (PipeWire capture, whisper voice typing on the GPU)
+        run: cargo clippy -p rsoverlay-app --features pipewire,whisper-vulkan --all-targets --locked -- -D warnings
 
   linux-arm64:
     name: Build, test, clippy (Linux arm64)
@@ -101,7 +104,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
             libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers \
-            libpipewire-0.3-dev libclang-dev cmake pkg-config
+            libpipewire-0.3-dev libclang-dev cmake pkg-config \
+            libvulkan-dev glslc
       - name: Build
         run: cargo build --workspace --all-targets --locked
       # Tests that need SteamVR or a live desktop are #[ignore]d.
@@ -109,8 +113,12 @@ jobs:
         run: cargo test --workspace --locked
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The arm64 release ships the CPU voice typing until this one has
+      # passed (whisper.cpp's Vulkan shaders on arm64 are untested).
       - name: Clippy (PipeWire capture, whisper voice typing)
         run: cargo clippy -p rsoverlay-app --features pipewire,whisper --all-targets --locked -- -D warnings
+      - name: Clippy (whisper voice typing on the GPU)
+        run: cargo clippy -p rsoverlay-app --features pipewire,whisper-vulkan --all-targets --locked -- -D warnings
 
   deny:
     name: cargo-deny (licences, advisories, sources)

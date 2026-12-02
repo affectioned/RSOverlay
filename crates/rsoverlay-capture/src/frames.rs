@@ -6,8 +6,29 @@
 //! the newest frame is kept: a slow render loop skips frames, never queues
 //! them.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use crate::dmabuf::{CapturePath, ShmWhy};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
+
+/// An owned DMA-BUF file descriptor (Unix); there are none elsewhere.
+#[cfg(unix)]
+pub type DmaFd = std::os::fd::OwnedFd;
+#[cfg(not(unix))]
+pub struct DmaFd(());
+
+/// One frame as a DMA-BUF, not copied: the buffer stays in GPU memory and
+/// the render thread imports it into Vulkan.
+pub struct DmaFrame {
+    /// A duplicate of the buffer's descriptor (PipeWire keeps its own).
+    pub fd: DmaFd,
+    pub format: PixelFormat,
+    pub width: u32,
+    pub height: u32,
+    /// Byte offset of the first row and the distance between rows.
+    pub offset: u32,
+    pub stride: u32,
+    pub modifier: u64,
+}
 
 /// Pixel layouts a screencast stream can come in (4 bytes per pixel).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -67,6 +88,8 @@ struct Latest {
     width: u32,
     height: u32,
     bgra: Vec<u8>,
+    /// The newest frame when it came as a DMA-BUF (then `bgra` is stale).
+    dma: Option<DmaFrame>,
 }
 
 /// The newest frame of one capture.
@@ -75,6 +98,36 @@ pub struct FrameSlot {
     latest: Mutex<Latest>,
     generation: AtomicU64,
     ended: AtomicBool,
+    /// The render thread gave up on DMA-BUF imports: the stream should
+    /// renegotiate for shared memory.
+    dma_off: AtomicBool,
+    /// [`CapturePath`] in use, as `path_code` writes it.
+    path: AtomicU8,
+}
+
+fn path_code(p: CapturePath) -> u8 {
+    match p {
+        CapturePath::DmaBuf => 1,
+        CapturePath::Shm(ShmWhy::Forced) => 2,
+        CapturePath::Shm(ShmWhy::NoGpuSupport) => 3,
+        CapturePath::Shm(ShmWhy::NoModifiers) => 4,
+        CapturePath::Shm(ShmWhy::NoPipewire) => 5,
+        CapturePath::Shm(ShmWhy::ProducerSendsMemory) => 6,
+        CapturePath::Shm(ShmWhy::ImportFailed) => 7,
+    }
+}
+
+fn path_from_code(c: u8) -> Option<CapturePath> {
+    Some(match c {
+        1 => CapturePath::DmaBuf,
+        2 => CapturePath::Shm(ShmWhy::Forced),
+        3 => CapturePath::Shm(ShmWhy::NoGpuSupport),
+        4 => CapturePath::Shm(ShmWhy::NoModifiers),
+        5 => CapturePath::Shm(ShmWhy::NoPipewire),
+        6 => CapturePath::Shm(ShmWhy::ProducerSendsMemory),
+        7 => CapturePath::Shm(ShmWhy::ImportFailed),
+        _ => return None,
+    })
 }
 
 impl FrameSlot {
@@ -84,20 +137,53 @@ impl FrameSlot {
         let (w, h) = f(&mut l.bgra);
         l.width = w as u32;
         l.height = h as u32;
+        l.dma = None;
+        drop(l);
+        self.generation.fetch_add(1, Ordering::Release);
+    }
+
+    /// Capture thread: publish a frame that stays in GPU memory.
+    pub fn publish_dma(&self, frame: DmaFrame) {
+        let Ok(mut l) = self.latest.lock() else { return };
+        l.width = frame.width;
+        l.height = frame.height;
+        l.dma = Some(frame);
         drop(l);
         self.generation.fetch_add(1, Ordering::Release);
     }
 
     /// Render thread: the frame, when it is newer than `seen` (which is
-    /// then updated). `read` gets `(width, height, bgra)`.
-    pub fn take_newer<R>(&self, seen: &mut u64, read: impl FnOnce(u32, u32, &[u8]) -> R) -> Option<R> {
+    /// then updated). `read` gets `(width, height, bgra)` for a copied
+    /// frame, `read_dma` the frame itself for a DMA-BUF.
+    pub fn take_newer<R>(&self, seen: &mut u64, read: impl FnOnce(u32, u32, &[u8]) -> R, read_dma: impl FnOnce(DmaFrame) -> R) -> Option<R> {
         let g = self.generation.load(Ordering::Acquire);
         if g == *seen {
             return None;
         }
-        let l = self.latest.lock().ok()?;
+        let mut l = self.latest.lock().ok()?;
         *seen = g;
+        if let Some(d) = l.dma.take() {
+            return Some(read_dma(d));
+        }
         (l.width > 0 && l.height > 0).then(|| read(l.width, l.height, &l.bgra))
+    }
+
+    /// The path frames take; set by the capture thread when it knows.
+    pub fn set_path(&self, p: CapturePath) {
+        self.path.store(path_code(p), Ordering::Release);
+    }
+
+    pub fn path(&self) -> Option<CapturePath> {
+        path_from_code(self.path.load(Ordering::Acquire))
+    }
+
+    /// Render thread: stop using DMA-BUFs on this stream.
+    pub fn disable_dmabuf(&self) {
+        self.dma_off.store(true, Ordering::Release);
+    }
+
+    pub fn dmabuf_disabled(&self) -> bool {
+        self.dma_off.load(Ordering::Acquire)
     }
 
     /// Size of the newest frame (0 x 0 before the first).
@@ -171,16 +257,37 @@ mod tests {
     fn the_slot_hands_over_each_frame_once() {
         let slot = FrameSlot::default();
         let mut seen = 0;
-        assert!(slot.take_newer(&mut seen, |_, _, _| ()).is_none());
+        assert!(slot.take_newer(&mut seen, |_, _, _| (), |_| ()).is_none());
         slot.publish(|b| {
             b.extend_from_slice(&[1, 2, 3, 4]);
             (1, 1)
         });
         assert_eq!(slot.size(), (1, 1));
-        assert_eq!(slot.take_newer(&mut seen, |w, h, px| (w, h, px.to_vec())), Some((1, 1, vec![1, 2, 3, 4])));
-        assert!(slot.take_newer(&mut seen, |_, _, _| ()).is_none());
+        assert_eq!(slot.take_newer(&mut seen, |w, h, px| (w, h, px.to_vec()), |_| (0, 0, vec![])), Some((1, 1, vec![1, 2, 3, 4])));
+        assert!(slot.take_newer(&mut seen, |_, _, _| (), |_| ()).is_none());
         assert!(!slot.ended());
         slot.end();
         assert!(slot.ended());
+    }
+
+    #[test]
+    fn the_path_survives_the_atomic_round_trip() {
+        let slot = FrameSlot::default();
+        assert_eq!(slot.path(), None);
+        for p in [
+            CapturePath::DmaBuf,
+            CapturePath::Shm(ShmWhy::Forced),
+            CapturePath::Shm(ShmWhy::NoGpuSupport),
+            CapturePath::Shm(ShmWhy::NoModifiers),
+            CapturePath::Shm(ShmWhy::NoPipewire),
+            CapturePath::Shm(ShmWhy::ProducerSendsMemory),
+            CapturePath::Shm(ShmWhy::ImportFailed),
+        ] {
+            slot.set_path(p);
+            assert_eq!(slot.path(), Some(p));
+        }
+        assert!(!slot.dmabuf_disabled());
+        slot.disable_dmabuf();
+        assert!(slot.dmabuf_disabled());
     }
 }

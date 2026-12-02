@@ -48,6 +48,9 @@ fn linux(args: &[String]) -> Result<()> {
 == desktop capture (portal + PipeWire) ==");
         print!("{}", rsoverlay_capture::report());
         println!("
+== zero-copy capture (DMA-BUF into Vulkan) ==");
+        print!("{}", crate::dmabuf_import::selftest_report());
+        println!("
 == microphone (parec) ==");
         let mics = rsoverlay_audio::mic::devices();
         if mics.is_empty() {

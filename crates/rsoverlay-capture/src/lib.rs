@@ -16,6 +16,7 @@
 #[cfg(not(windows))]
 use anyhow::Result;
 
+pub mod dmabuf;
 pub mod frames;
 pub mod portal;
 

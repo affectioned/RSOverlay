@@ -297,8 +297,8 @@ fn run(dir: &Path, eng: &mut Engine, audio: &[f32], model: VoiceModel, compute: 
         std::fs::rename(&tmp, &path).context("saving the speech model")?;
         info!("voice typing: downloaded {}", f.file);
     }
-    // Linux builds have whisper.cpp's CPU backend only (no Vulkan build).
-    let compute = if cfg!(target_os = "linux") { VoiceCompute::Cpu } else { compute };
+    // Linux builds without the `vulkan` feature have the CPU backend only.
+    let compute = if cfg!(all(target_os = "linux", not(whisper_vulkan))) { VoiceCompute::Cpu } else { compute };
     loop {
         let choice = choose(compute, vulkan::loader_present(), eng.gpu_failed);
         let want_gpu = choice == Choice::Gpu;

@@ -2792,6 +2792,7 @@ name = "rsoverlay-speech"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "libc",
  "rsoverlay-core",
  "tracing",
  "tracing-subscriber",

@@ -20,6 +20,8 @@ mod mirror_source;
 mod mirror_linux;
 #[cfg(not(windows))]
 mod gpu_vulkan;
+#[cfg(not(windows))]
+mod dmabuf_import;
 mod device_icons;
 mod dictation;
 mod discord_mute;

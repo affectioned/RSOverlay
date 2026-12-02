@@ -113,10 +113,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # whisper.cpp's Vulkan backend (GPU voice typing) is on for x64;
+          # arm64 ships the CPU build until the arm64 CI job that builds
+          # the Vulkan one (ci.yml linux-arm64) has passed.
           - arch: x64
             runner: ubuntu-latest
+            features: pipewire,whisper-vulkan
           - arch: arm64
             runner: ubuntu-24.04-arm
+            features: pipewire,whisper
     runs-on: ${{ matrix.runner }}
     env:
       # The workflow-wide Windows settings don't apply here.
@@ -140,7 +145,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
             libxrandr-dev libxi-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers \
-            libpipewire-0.3-dev libclang-dev cmake pkg-config
+            libpipewire-0.3-dev libclang-dev cmake pkg-config \
+            libvulkan-dev glslc
 
       - name: Test
         run: cargo test --workspace --locked
@@ -152,7 +158,7 @@ jobs:
           if [ -f "docs/releases/${GITHUB_REF_NAME}.md" ]; then
             export RSO_NOTES="$(cat "docs/releases/${GITHUB_REF_NAME}.md")"
           fi
-          cargo build --release --locked -p rsoverlay-app --features pipewire
+          cargo build --release --locked -p rsoverlay-app --features ${{ matrix.features }}
 
       - name: Package
         run: |

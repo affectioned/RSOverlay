@@ -12,6 +12,7 @@
 //! `portal.rs` (tested everywhere); this file is the part that needs a
 //! desktop to run.
 
+use crate::dmabuf::{self, CapturePath, DmaCaps};
 use crate::frames::FrameSlot;
 use crate::portal::{self, GrantStore, PointerOp, SourceKind, StreamInfo};
 use anyhow::{anyhow, bail, Context, Result};
@@ -434,6 +435,7 @@ pub fn report() -> String {
         );
     }
     let _ = writeln!(out, "PipeWire frames: {}", if cfg!(feature = "pipewire") { "built in" } else { "not in this build (cargo feature pipewire)" });
+    let _ = writeln!(out, "capture path override: RSOVERLAY_CAPTURE={:?} (shm forces shared memory)", std::env::var("RSOVERLAY_CAPTURE").unwrap_or_default());
     let _ = writeln!(out, "saved screens: {}", GrantStore::load(&store_path()).grants.len());
     out
 }
@@ -539,12 +541,23 @@ pub struct LinuxCapture {
 impl LinuxCapture {
     /// Start capturing shared stream `id`; waits a moment for the first
     /// frame so the texture can be sized from it. `max` is the largest
-    /// frame the caller's texture can hold.
-    pub fn start(id: isize, max: (usize, usize)) -> Result<Self> {
+    /// frame the caller's texture can hold (shared-memory frames; DMA-BUF
+    /// frames are as big as they are). `dma` is what the GPU can import
+    /// (see [`crate::dmabuf`]): with it the stream is offered DMA-BUFs
+    /// first and shared memory as the fallback; `None` offers memory only.
+    pub fn start(id: isize, max: (usize, usize), dma: Option<DmaCaps>) -> Result<Self> {
         let (info, session) = find(id).ok_or_else(|| anyhow!("that screen or window isn't shared any more"))?;
         let slot = Arc::new(FrameSlot::default());
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = spawn_pipewire(&session, info.node_id, slot.clone(), stop.clone(), max)?;
+        let forced = std::env::var("RSOVERLAY_CAPTURE").ok();
+        let offer = match dmabuf::plan(forced.as_deref(), dma.as_ref()) {
+            Ok(()) => dma,
+            Err(why) => {
+                slot.set_path(CapturePath::Shm(why));
+                None
+            }
+        };
+        let thread = spawn_pipewire(&session, info.node_id, slot.clone(), stop.clone(), max, offer)?;
         let deadline = Instant::now() + Duration::from_millis(2500);
         while slot.size() == (0, 0) && !slot.ended() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(15));
@@ -555,6 +568,7 @@ impl LinuxCapture {
             unshare(id);
             bail!("{} stopped before sending a picture", info.label);
         }
+        tracing::info!("capture path for {}: {}", info.label, slot.path().map_or_else(|| "not known yet".to_string(), CapturePath::describe));
         Ok(Self { first_size: slot.size(), slot, id, node_id: info.node_id, stop, thread: Some(thread) })
     }
 
@@ -573,13 +587,13 @@ impl Drop for LinuxCapture {
 }
 
 #[cfg(feature = "pipewire")]
-fn spawn_pipewire(session: &Arc<Session>, node: u32, slot: Arc<FrameSlot>, stop: Arc<AtomicBool>, max: (usize, usize)) -> Result<std::thread::JoinHandle<()>> {
+fn spawn_pipewire(session: &Arc<Session>, node: u32, slot: Arc<FrameSlot>, stop: Arc<AtomicBool>, max: (usize, usize), dma: Option<DmaCaps>) -> Result<std::thread::JoinHandle<()>> {
     let fd = session.pipewire.try_clone().context("duplicating the PipeWire connection")?;
     let keep = session.clone();
     std::thread::Builder::new()
         .name("rso-pipewire".into())
         .spawn(move || {
-            if let Err(e) = crate::pw::run(fd, node, slot.clone(), stop, max) {
+            if let Err(e) = crate::pw::run(fd, node, slot.clone(), stop, max, dma) {
                 tracing::warn!("capture: PipeWire stream {node}: {e:#}");
             }
             slot.end();
@@ -589,7 +603,8 @@ fn spawn_pipewire(session: &Arc<Session>, node: u32, slot: Arc<FrameSlot>, stop:
 }
 
 #[cfg(not(feature = "pipewire"))]
-fn spawn_pipewire(_session: &Arc<Session>, _node: u32, _slot: Arc<FrameSlot>, _stop: Arc<AtomicBool>, _max: (usize, usize)) -> Result<std::thread::JoinHandle<()>> {
+fn spawn_pipewire(_session: &Arc<Session>, _node: u32, slot: Arc<FrameSlot>, _stop: Arc<AtomicBool>, _max: (usize, usize), _dma: Option<DmaCaps>) -> Result<std::thread::JoinHandle<()>> {
+    slot.set_path(CapturePath::Shm(crate::dmabuf::ShmWhy::NoPipewire));
     bail!("this build of RSOverlay was made without PipeWire support (cargo feature `pipewire`)")
 }
 
