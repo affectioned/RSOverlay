@@ -1035,6 +1035,15 @@ mod imp {
         ("bindings_holographic_controller.json", include_str!("../steamvr/bindings_holographic_controller.json")),
     ];
 
+    /// The icon SteamVR shows for RSOverlay in its app lists (it had none:
+    /// a "?"). The copy running on the headset itself (ARM Linux: the
+    /// Steam Frame) gets a headset badge so it can be told apart from the
+    /// PC's at a glance (tester). Made by tools/make-headset-icon.py.
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    const ICON: &[u8] = include_bytes!("../steamvr/icon-headset.png");
+    #[cfg(not(all(target_os = "linux", target_arch = "aarch64")))]
+    const ICON: &[u8] = include_bytes!("../steamvr/icon.png");
+
     /// SteamVR app key RSOverlay registers under.
     const APP_KEY: &str = "rsoverlay.overlay";
 
@@ -1048,6 +1057,7 @@ mod imp {
             "arguments": "--vr",
             "is_dashboard_overlay": true,
             "action_manifest_path": actions.to_string_lossy(),
+            "image_path": actions.with_file_name("icon.png").to_string_lossy(),
             "strings": { "en_us": {
                 "name": "RSOverlay",
                 "description": "Open-source desktop, window and widget overlay for SteamVR"
@@ -1080,6 +1090,7 @@ mod imp {
         for (name, body) in MANIFEST {
             std::fs::write(dir.join(name), body)?;
         }
+        std::fs::write(dir.join("icon.png"), ICON)?;
         // Bindings imported from XSOverlay replace the defaults of their controller type.
         rsoverlay_core::xso_import::install_imported(dir);
         Ok(dir.join("actions.json"))
