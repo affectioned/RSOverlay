@@ -5,7 +5,8 @@
 //! open. The standing universe then moves by the offset at once, and every
 //! overlay placed with an absolute transform jumps with it. RSPlayspace
 //! publishes the correction `D` (live standing <- standing with offset) in
-//! IVRSettings, section `rsvr_apps`; while it is active this module keeps
+//! IVRSettings, section `rsvr_apps` (also on other headsets while its
+//! lying-down tilt is on); while it is active this module keeps
 //! RSOverlay working in the *virtual* room (the one with the offset):
 //!
 //! ```text
@@ -13,7 +14,8 @@
 //! out (absolute transforms):     p_E = D  · p_V
 //! ```
 //!
-//! `D` is a yaw about +Y plus a translation. The in/out choke points are
+//! `D` is a translation, a yaw about +Y and (lying down) a tilt about a
+//! level axis. The in/out choke points are
 //! all in this crate: `System::tracking`, `Input::poll`,
 //! `Overlay::point_pose`, `System::space_to_standing` (in) and
 //! `Overlay::set_transform_absolute`, `Overlay::intersect` (out). Every
@@ -30,6 +32,9 @@ pub const KEY_X: &str = "roomPauseX";
 pub const KEY_Y: &str = "roomPauseY";
 pub const KEY_Z: &str = "roomPauseZ";
 pub const KEY_YAW: &str = "roomPauseYaw";
+/// Only from RSPlayspace beta.11 on; missing = level.
+pub const KEY_TILT_X: &str = "roomPauseTiltX";
+pub const KEY_TILT_Z: &str = "roomPauseTiltZ";
 pub const KEY_BEAT: &str = "roomPauseBeat";
 
 /// A heartbeat that hasn't changed for this long means RSPlayspace died.
@@ -38,19 +43,32 @@ const STALE_S: f64 = 3.0;
 /// offset can't change while it's paused, so the numbers rarely do).
 const ACTIVE_READ_S: f64 = 0.25;
 
-/// `D`: x, y, z in metres and yaw in radians, in the live standing frame.
+/// `D = T(x, y, z) · Ry(yaw) · tilt`, metres and radians, in the live
+/// standing frame.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Correction {
     pub x: f32,
     pub y: f32,
     pub z: f32,
     pub yaw: f32,
+    /// A turn about a level axis: (x, z) of axis · radians.
+    pub tilt: [f32; 2],
 }
 
 impl Correction {
     fn rot(&self) -> [[f32; 3]; 3] {
         let (s, c) = self.yaw.sin_cos();
-        [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]
+        let yaw = [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]];
+        let a = self.tilt[0].hypot(self.tilt[1]);
+        if a < 1e-6 {
+            return yaw;
+        }
+        // Rodrigues, axis (x, 0, z).
+        let (x, z) = (self.tilt[0] / a, self.tilt[1] / a);
+        let (s, c) = a.sin_cos();
+        let k = 1.0 - c;
+        let tilt = [[c + x * x * k, -z * s, x * z * k], [z * s, c, -x * s], [x * z * k, x * s, c + z * z * k]];
+        std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|n| yaw[i][n] * tilt[n][j]).sum()))
     }
 
     fn t(&self) -> [f32; 3] {
@@ -265,6 +283,7 @@ impl<'a> Reader<'a> {
                 y: self.get_f32(KEY_Y)?,
                 z: self.get_f32(KEY_Z)?,
                 yaw: self.get_f32(KEY_YAW)?,
+                tilt: [self.get_f32(KEY_TILT_X).unwrap_or(0.0), self.get_f32(KEY_TILT_Z).unwrap_or(0.0)],
             },
             beat: self.get_f32(KEY_BEAT)?,
         })
@@ -312,7 +331,7 @@ mod tests {
     /// Same vector as RSPlayspace's `pause::tests::shared_test_vector`.
     #[test]
     fn matches_rsplayspace_math() {
-        let d = Correction { x: -1.0, y: -0.3, z: -0.6, yaw: 0.5 };
+        let d = Correction { x: -1.0, y: -0.3, z: -0.6, yaw: 0.5, tilt: [0.0; 2] };
         let p = d.point_to_live([1.0, 2.0, 3.0]);
         let (s, c) = 0.5f32.sin_cos();
         let want = [c + 3.0 * s - 1.0, 2.0 - 0.3, -s + 3.0 * c - 0.6];
@@ -321,9 +340,21 @@ mod tests {
         }
     }
 
+    /// Same vector as RSPlayspace's `shared_tilted_test_vector`.
+    #[test]
+    fn matches_rsplayspace_math_lying_down() {
+        let d = Correction { x: -1.0, y: -0.3, z: -0.6, yaw: 0.5, tilt: [std::f32::consts::FRAC_PI_2, 0.0] };
+        let p = d.point_to_live([1.0, 2.0, 3.0]);
+        let (s, c) = 0.5f32.sin_cos();
+        let want = [c + 2.0 * s - 1.0, -3.0 - 0.3, -s + 2.0 * c - 0.6];
+        for i in 0..3 {
+            assert!((p[i] - want[i]).abs() < 1e-5, "{p:?} vs {want:?}");
+        }
+    }
+
     #[test]
     fn out_of_in_is_the_identity() {
-        let d = Correction { x: 0.7, y: 0.1, z: -0.4, yaw: -1.1 };
+        let d = Correction { x: 0.7, y: 0.1, z: -0.4, yaw: -1.1, tilt: [1.3, -0.5] };
         let m = yaw(0.8, [1.0, 1.5, -2.0]);
         assert!(close(&d.to_live(&d.to_virtual(&m)), &m));
         assert!(close(&d.to_virtual(&d.to_live(&m)), &m));
@@ -340,7 +371,7 @@ mod tests {
         // `p_V` in the virtual room is `D · p_V` in the live one, which is
         // the same raw spot. Placing `D · p_V` therefore keeps the window
         // at the spot it had before the toggle.
-        let d = Correction { x: -1.0, y: -0.3, z: -0.6, yaw: 0.5 };
+        let d = Correction { x: -1.0, y: -0.3, z: -0.6, yaw: 0.5, tilt: [0.0; 2] };
         let window_v = yaw(0.2, [0.4, 1.4, -1.5]);
         let raw_before = window_v; // virtual room = what SteamVR showed (raw = Zv · p_V)
         // After the toggle SteamVR's live room is `Zl`, with Zv = Zl · D.
