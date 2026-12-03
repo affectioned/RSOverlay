@@ -178,6 +178,7 @@ pub fn seed_dev_view(
     dev.pointer.edge_resize = cfg.vr.edge_resize;
     dev.sources.hidden_apps = cfg.vr.hidden_apps.clone();
     dev.restore_session = cfg.vr.restore_session;
+    dev.perf_log.enabled = cfg.vr.perf_log;
     dev.vr_hide_wrist = cfg.vr.hide_wrist;
     dev.vr_hide_with_steamvr = cfg.vr.hide_with_steamvr_dashboard;
     dev.vr_windows_follow_dash = cfg.vr.windows_follow_dashboard;
@@ -428,6 +429,7 @@ pub fn config_from_dev_view(
         edge_resize: dev.pointer.edge_resize,
         hidden_apps: dev.sources.hidden_apps.clone(),
         restore_session: dev.restore_session,
+        perf_log: dev.perf_log.enabled,
         hide_wrist: dev.vr_hide_wrist,
         hide_with_steamvr_dashboard: dev.vr_hide_with_steamvr,
         windows_follow_dashboard: dev.vr_windows_follow_dash,

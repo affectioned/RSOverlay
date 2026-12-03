@@ -51,7 +51,7 @@ impl SystemCard {
             // Busiest core: games like VRChat hit one main thread's limit
             // long before the average looks high.
             meter(ui, "Core", s.cpu_max_core_pct, None, accent);
-            meter(ui, "GPU", s.gpu_pct, None, accent);
+            meter(ui, "GPU", s.gpu_pct, s.gpu_pct.zip(s.gpu_temp).map(|(p, t)| format!("{p:.0}% {t:.0}°")), accent);
             let ram = (s.ram_total > 0).then(|| 100.0 * s.ram_used as f32 / s.ram_total as f32);
             meter(ui, "RAM", ram, Some(format_bytes(s.ram_used)), accent);
             if let (Some(u), Some(t)) = (s.vram_used, s.vram_total) {

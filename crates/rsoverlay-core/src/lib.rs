@@ -8,6 +8,7 @@ pub mod kbfav;
 pub mod layouts;
 pub mod panel;
 pub mod perf;
+pub mod perflog;
 pub mod runtime;
 pub mod session;
 pub mod steamvr;

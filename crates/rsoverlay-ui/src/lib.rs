@@ -23,6 +23,7 @@ pub mod mpris;
 pub mod nightlight;
 pub mod now_playing;
 pub mod platform;
+pub mod perflog;
 pub mod search;
 pub mod shell;
 mod sysfonts;

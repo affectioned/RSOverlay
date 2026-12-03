@@ -16,6 +16,8 @@ pub struct Reading {
     pub busy_pct: Option<f32>,
     pub vram_used: Option<u64>,
     pub vram_total: Option<u64>,
+    /// °C.
+    pub temp: Option<f32>,
 }
 
 /// `0x1002` style PCI ids and plain numbers from sysfs files.
@@ -94,10 +96,18 @@ mod linux {
                     busy_pct: rd(d, "gpu_busy_percent").map(|p| p.min(100) as f32),
                     vram_used: rd(d, "mem_info_vram_used"),
                     vram_total: rd(d, "mem_info_vram_total"),
+                    temp: amd_temp(d),
                 })
                 .collect();
             pick(&all)
         }
+    }
+
+    /// The edge temperature from the card's hwmon folder (millidegrees).
+    fn amd_temp(dev: &Path) -> Option<f32> {
+        let mon = std::fs::read_dir(dev.join("hwmon")).ok()?.flatten().next()?.path();
+        let t = parse_u64(&std::fs::read_to_string(mon.join("temp1_input")).ok()?)?;
+        Some(t as f32 / 1000.0)
     }
 
     // --- NVML through dlopen ------------------------------------------------
@@ -120,10 +130,13 @@ mod linux {
     type UtilFn = unsafe extern "C" fn(*mut c_void, *mut Utilization) -> c_int;
     type MemFn = unsafe extern "C" fn(*mut c_void, *mut MemoryInfo) -> c_int;
 
+    type TempFn = unsafe extern "C" fn(*mut c_void, c_int, *mut c_uint) -> c_int;
+
     struct Nvml {
         device: *mut c_void,
         util: UtilFn,
         mem: MemFn,
+        temp: Option<TempFn>,
     }
 
     // The handle is only used from the sampler thread that owns the `Gpu`.
@@ -149,6 +162,7 @@ mod linux {
                 let handle: HandleFn = std::mem::transmute(sym("nvmlDeviceGetHandleByIndex_v2")?);
                 let util: UtilFn = std::mem::transmute(sym("nvmlDeviceGetUtilizationRates")?);
                 let mem: MemFn = std::mem::transmute(sym("nvmlDeviceGetMemoryInfo")?);
+                let temp = sym("nvmlDeviceGetTemperature").map(|p| std::mem::transmute::<*mut c_void, TempFn>(p));
                 if init() != 0 {
                     return None;
                 }
@@ -156,7 +170,7 @@ mod linux {
                 if handle(0, &mut device) != 0 || device.is_null() {
                     return None;
                 }
-                Some(Self { device, util, mem })
+                Some(Self { device, util, mem, temp })
             }
         }
 
@@ -170,7 +184,10 @@ mod linux {
                 }
                 let mut m = MemoryInfo { total: 0, free: 0, used: 0 };
                 let have_mem = (self.mem)(self.device, &mut m) == 0;
-                Some(Reading { busy_pct: Some(u.gpu.min(100) as f32), vram_used: have_mem.then_some(m.used), vram_total: have_mem.then_some(m.total) })
+                // Sensor 0: the GPU itself.
+                let mut t: c_uint = 0;
+                let temp = self.temp.filter(|f| f(self.device, 0, &mut t) == 0).map(|_| t as f32);
+                Some(Reading { busy_pct: Some(u.gpu.min(100) as f32), vram_used: have_mem.then_some(m.used), vram_total: have_mem.then_some(m.total), temp })
             }
         }
     }
@@ -190,8 +207,8 @@ mod tests {
 
     #[test]
     fn the_discrete_card_wins_over_the_integrated_one() {
-        let igpu = Reading { busy_pct: Some(3.0), vram_used: Some(1 << 28), vram_total: Some(512 << 20) };
-        let dgpu = Reading { busy_pct: Some(60.0), vram_used: Some(8 << 30), vram_total: Some(16 << 30) };
+        let igpu = Reading { busy_pct: Some(3.0), vram_used: Some(1 << 28), vram_total: Some(512 << 20), temp: None };
+        let dgpu = Reading { busy_pct: Some(60.0), vram_used: Some(8 << 30), vram_total: Some(16 << 30), temp: None };
         assert_eq!(pick(&[igpu, dgpu]), Some(dgpu));
         assert_eq!(pick(&[]), None);
         assert_eq!(pick(&[Reading::default()]), None);

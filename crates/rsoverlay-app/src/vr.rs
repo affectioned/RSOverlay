@@ -1404,6 +1404,8 @@ mod imp {
         // sampled ~30 Hz), dropped / reprojected frames (read with the
         // frame timings above). Fixed-size state, nothing allocated.
         let mut session = rsoverlay_core::session::Session::default();
+        // The performance log (only while it's on).
+        let mut perf_log = rsoverlay_core::perflog::Recorder::new(rsoverlay_core::perflog::dir(), rsoverlay_ui::perflog::stamp);
         let mut last_head: Option<Instant> = None;
         let mut last_identity: Option<Instant> = None;
         let mut identity_logged = String::new();
@@ -4073,14 +4075,40 @@ mod imp {
                 }
                 px_per_rad = system.as_ref().and_then(|s| s.pixels_per_radian());
                 let hz = system.as_ref().and_then(|s| s.display_hz());
-                dev_view.vr_perf = compositor.as_ref().zip(hz).and_then(|(c, hz)| {
-                    let frames: Vec<rsoverlay_core::perf::Frame> = c
-                        .frame_samples(90)
-                        .into_iter()
-                        .map(|f| rsoverlay_core::perf::Frame { interval_ms: f.interval_ms, gpu_ms: f.gpu_ms, cpu_ms: f.cpu_ms, presents: f.presents, dropped: f.dropped })
-                        .collect();
-                    rsoverlay_core::perf::summarize(&frames, hz)
+                // All SteamVR keeps while logging, so no frame slips past.
+                let logging = dev_view.perf_log.enabled;
+                let mut frames: Vec<(u32, rsoverlay_core::perf::Frame)> = compositor
+                    .as_ref()
+                    .map(|c| c.frame_samples(if logging { 128 } else { 90 }))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|f| (f.index, rsoverlay_core::perf::Frame { interval_ms: f.interval_ms, gpu_ms: f.gpu_ms, cpu_ms: f.cpu_ms, presents: f.presents, dropped: f.dropped }))
+                    .collect();
+                frames.sort_unstable_by_key(|f| f.0);
+                dev_view.vr_perf = hz.and_then(|hz| {
+                    let recent: Vec<_> = frames[frames.len().saturating_sub(90)..].iter().map(|f| f.1).collect();
+                    rsoverlay_core::perf::summarize(&recent, hz)
                 });
+                let ended = match (logging, compositor.as_ref()) {
+                    (true, Some(c)) => {
+                        let r = c.cumulative_stats();
+                        let now = rsoverlay_core::perflog::Now {
+                            time,
+                            unix: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+                            hz: hz.unwrap_or(0.0),
+                            counters: rsoverlay_core::session::Cumulative { pid: r.pid, presents: r.presents, dropped: r.dropped, reprojected: r.reprojected },
+                            frames: &frames,
+                            load: dev_view.system_load(),
+                        };
+                        // Not SteamVR's own rooms (Home, the void).
+                        perf_log.tick(&now, |pid| vr.app_of_process(pid).filter(|(key, _)| !key.starts_with("openvr.")).map(|(_, name)| name))
+                    }
+                    _ => perf_log.stop(),
+                };
+                dev_view.perf_log.recording = perf_log.recording().map(str::to_string);
+                if ended {
+                    dev_view.perf_log.refresh();
+                }
             }
             // Session stats.
             if dev_view.take_session_reset() {

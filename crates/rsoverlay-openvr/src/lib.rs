@@ -308,6 +308,8 @@ pub enum MouseKind {
 /// One compositor frame, as far as performance stats need it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameSample {
+    /// SteamVR's frame counter.
+    pub index: u32,
     /// Time between the game's frames, ms.
     pub interval_ms: f32,
     /// GPU time for the frame (game + compositor), ms.
@@ -395,7 +397,7 @@ impl<'a> Compositor<'a> {
         CumulativeStats { pid: s.m_nPid, presents: s.m_nNumFramePresents, dropped: s.m_nNumDroppedFrames, reprojected: s.m_nNumReprojectedFrames }
     }
 
-    /// The last `n` frames (newest first), at most 128.
+    /// The last `n` frames, at most 128.
     pub fn frame_samples(&self, n: u32) -> Vec<FrameSample> {
         let n = n.clamp(1, 128);
         let size = std::mem::size_of::<sys::Compositor_FrameTiming>() as u32;
@@ -407,6 +409,7 @@ impl<'a> Compositor<'a> {
         buf[..got]
             .iter()
             .map(|t| FrameSample {
+                index: t.m_nFrameIndex,
                 interval_ms: t.m_flClientFrameIntervalMs,
                 gpu_ms: t.m_flTotalRenderGpuMs,
                 cpu_ms: (t.m_flNewFrameReadyMs - t.m_flNewPosesReadyMs).max(0.0) + t.m_flCompositorRenderCpuMs.max(0.0),
@@ -1209,6 +1212,31 @@ impl OpenVr {
                 }
             }
             Ok(AppRegistration { newly_installed: !was_installed, auto_launch: (t.GetApplicationAutoLaunch)(key.as_ptr()) })
+        }
+    }
+
+    /// The running app behind a process id: (app key, name in SteamVR).
+    pub fn app_of_process(&self, pid: u32) -> Option<(String, String)> {
+        let mut init: sys::EVRInitError = 0;
+        // SAFETY: the runtime's FnTable, valid while `self` lives; slots 5
+        // and 14 (pinned in sys.rs), both given their buffers' real sizes.
+        unsafe {
+            let ptr = (self.fns.vr_get_generic_interface)(sys::IVRApplications_FnTable_Version.as_ptr() as *const _, &mut init);
+            if ptr.is_null() || init != sys::EVRInitError_None {
+                return None;
+            }
+            let t = &*(ptr as *const sys::IVRApplicationsFnTable);
+            let text = |b: &[u8]| std::ffi::CStr::from_bytes_until_nul(b).ok().map(|c| c.to_string_lossy().into_owned());
+            let mut key = [0u8; 256];
+            if (t.GetApplicationKeyByProcessId)(pid, key.as_mut_ptr().cast(), key.len() as u32) != sys::EVRApplicationError_None {
+                return None;
+            }
+            let mut name = [0u8; 512];
+            let mut err = sys::EVRApplicationError_None;
+            (t.GetApplicationPropertyString)(key.as_ptr().cast(), sys::EVRApplicationProperty_Name_String, name.as_mut_ptr().cast(), name.len() as u32, &mut err);
+            let key = text(&key)?;
+            let name = text(&name).filter(|n| !n.is_empty()).unwrap_or_else(|| key.clone());
+            Some((key, name))
         }
     }
 

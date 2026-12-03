@@ -41,6 +41,7 @@ pub fn settings_cards(dir: &Path, config: &rsoverlay_core::Config) -> Result<()>
     // RSO_CARDS_DEMO=1: apps that sent notifications, a per-app sound and
     // Discord's mute key filled in, to look at those cards populated.
     if std::env::var_os("RSO_CARDS_DEMO").is_some() {
+        dev.perf_log.demo();
         for app in ["VRCX", "Chatty", "Discord"] {
             dev.push_notification(rsoverlay_notify::Notification { title: "hi".into(), source_app: app.into(), ..Default::default() });
         }

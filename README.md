@@ -185,6 +185,9 @@ Build from source:
   red when the game is falling behind
 - This session in VR: cable turns, distance walked, dropped and
   reprojected frames, with a Reset button
+- Performance log (Settings, off by default): records how each game ran,
+  with average fps, 1% low, CPU and GPU frame times, reprojection, load, GPU
+  temperature and a graph, and a CSV per session. Stays on your PC
 
 **Dashboard**
 - Labelled sidebar; global search across settings, pages and windows

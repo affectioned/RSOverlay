@@ -91,7 +91,7 @@ Last reviewed: M77 (2026-11-26).
 | Master volume + mute, per-app mixer | ✅ | M32 |
 | Pick the output / input device in VR | ✅ | M80 (RSO-only; from the OpenVR Advanced Settings wishlist): Volume card, sets the Windows default |
 | Mic mute / push-to-talk | ✅ | M79 (RSO-only; from the OpenVR Advanced Settings wishlist): wrist Mic button + bindable action, mutes the Windows mic itself |
-| CPU / GPU load, RAM, frametime | ✅ | M69: PC performance with busiest core, VRAM and SteamVR frame timing (fps vs Hz, headroom, reprojection); temps ⛔ (needs a ring-0 driver) |
+| CPU / GPU load, RAM, frametime | ✅ | M69: PC performance with busiest core, VRAM and SteamVR frame timing (fps vs Hz, headroom, reprojection); GPU temperature from the driver; CPU temperature ⛔ (needs a ring-0 driver) |
 | Night light | ✅ | M35 |
 | Media auto-detect + controls | ✅ | M5 / M20; polling off the UI thread (M69) |
 | Media-derived theming | ✅ | M55 |

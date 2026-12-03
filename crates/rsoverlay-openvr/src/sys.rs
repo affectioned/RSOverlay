@@ -328,13 +328,18 @@ const _: () = {
 pub const IVRApplications_FnTable_Version: &[u8] = b"FnTable:IVRApplications_007\0";
 pub type EVRApplicationError = i32;
 pub const EVRApplicationError_None: EVRApplicationError = 0;
+pub const EVRApplicationProperty_Name_String: i32 = 0;
 
 #[repr(C)]
 pub struct IVRApplicationsFnTable {
     pub AddApplicationManifest: unsafe extern "system" fn(pchApplicationManifestFullPath: *const c_char, bTemporary: bool) -> EVRApplicationError, // 0
     pub _pad_00: [*const c_void; 1], // 1 RemoveApplicationManifest
     pub IsApplicationInstalled: unsafe extern "system" fn(pchAppKey: *const c_char) -> bool, // 2
-    pub _pad_01: [*const c_void; 14], // 3..=16: enumerate, launch, properties
+    pub _pad_01: [*const c_void; 2], // 3, 4: enumerate
+    pub GetApplicationKeyByProcessId: unsafe extern "system" fn(unProcessId: u32, pchAppKeyBuffer: *mut c_char, unAppKeyBufferLen: u32) -> EVRApplicationError, // 5
+    pub _pad_02: [*const c_void; 8], // 6..=13: launch, identify
+    pub GetApplicationPropertyString: unsafe extern "system" fn(pchAppKey: *const c_char, eProperty: i32, pchPropertyValueBuffer: *mut c_char, unPropertyValueBufferLen: u32, peError: *mut EVRApplicationError) -> u32, // 14
+    pub _pad_03: [*const c_void; 2], // 15, 16: other properties
     pub SetApplicationAutoLaunch: unsafe extern "system" fn(pchAppKey: *const c_char, bAutoLaunch: bool) -> EVRApplicationError, // 17
     pub GetApplicationAutoLaunch: unsafe extern "system" fn(pchAppKey: *const c_char) -> bool, // 18
 }
@@ -342,6 +347,8 @@ pub struct IVRApplicationsFnTable {
 const _: () = {
     const P: usize = std::mem::size_of::<*const c_void>();
     assert!(std::mem::offset_of!(IVRApplicationsFnTable, IsApplicationInstalled) == 2 * P);
+    assert!(std::mem::offset_of!(IVRApplicationsFnTable, GetApplicationKeyByProcessId) == 5 * P);
+    assert!(std::mem::offset_of!(IVRApplicationsFnTable, GetApplicationPropertyString) == 14 * P);
     assert!(std::mem::offset_of!(IVRApplicationsFnTable, SetApplicationAutoLaunch) == 17 * P);
     assert!(std::mem::offset_of!(IVRApplicationsFnTable, GetApplicationAutoLaunch) == 18 * P);
 };

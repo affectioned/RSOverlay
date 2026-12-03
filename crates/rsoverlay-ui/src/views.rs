@@ -523,6 +523,8 @@ pub struct DevView {
     pub pointer: PointerPrefs,
     /// Reopen last session's windows at VR startup.
     pub restore_session: bool,
+    /// Settings › Performance log.
+    pub perf_log: crate::perflog::PerfLog,
     /// Hands-on VR adjustments (wrist pose, keyboard toggles), mirrored
     /// here by the VR shell so they autosave with the config.
     pub vr_state: rsoverlay_core::config::VrState,
@@ -669,6 +671,7 @@ impl Default for DevView {
             scroll_speed: 1.0,
             pointer: PointerPrefs::default(),
             restore_session: true,
+            perf_log: Default::default(),
             vr_state: Default::default(),
             night_light: crate::nightlight::NightLight::default(),
             tint: [1.0; 4],
@@ -773,6 +776,12 @@ impl DevView {
     /// Reset button pressed anywhere (wrist chip, settings, PC performance card).
     pub fn take_session_reset(&mut self) -> bool {
         std::mem::take(&mut self.session_reset) | std::mem::take(&mut self.system.session_reset)
+    }
+
+    /// CPU / GPU / memory for the performance log.
+    pub fn system_load(&mut self) -> rsoverlay_core::perflog::Load {
+        let s = self.system.snapshot().unwrap_or_default();
+        rsoverlay_core::perflog::Load { cpu_pct: s.cpu_pct, core_pct: s.cpu_max_core_pct, gpu_pct: s.gpu_pct, vram: s.vram_used, gpu_temp: s.gpu_temp }
     }
 
     pub fn has_toasts(&self) -> bool {
@@ -1255,6 +1264,10 @@ impl DevView {
                         self.updates.restart_requested |= out.restart;
                         Some("reset")
                     }
+                    21 => {
+                        self.perf_log.card(ui, accent);
+                        Some("performance-log")
+                    }
                     _ => None,
                 };
             });
@@ -1724,6 +1737,8 @@ impl DevView {
                     sync_card(r, &mut self.sync_enabled, &self.sync_line, accent);
                     r.add_space(theme::GUTTER);
                     discord_card(r, &mut self.discord_presence, &mut self.discord, accent);
+                    r.add_space(theme::GUTTER);
+                    self.perf_log.card(r, accent);
                     r.add_space(theme::GUTTER);
                     let snap = self.system.snapshot();
                     performance_card(r, snap.as_ref(), self.frame_ms, &self.frame_ms_hist, self.last_fps, self.notifications_received, accent);

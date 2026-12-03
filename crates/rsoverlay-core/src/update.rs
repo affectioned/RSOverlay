@@ -500,6 +500,13 @@ pub fn open_issues() -> bool {
     open_url(&new_issue_url())
 }
 
+/// Open the performance log's folder (created if missing).
+pub fn open_performance_folder() -> bool {
+    let dir = crate::perflog::dir();
+    let _ = std::fs::create_dir_all(&dir);
+    open_url(&dir.to_string_lossy())
+}
+
 /// Open RSOverlay's log folder in Explorer (created if missing).
 pub fn open_logs_folder() -> bool {
     let dir = crate::config::logs_dir();

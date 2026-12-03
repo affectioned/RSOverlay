@@ -54,6 +54,7 @@ pub static SCHEMA: Schema = Schema {
         "vr.block_game_input",
         "vr.hidden_apps",
         "vr.restore_session",
+        "vr.perf_log",
         "vr.windows_follow_dashboard",
         "vr.size_keep",
         // Elevation, render cost and frame rate: this machine's hardware.

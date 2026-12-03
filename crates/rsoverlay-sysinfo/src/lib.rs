@@ -1,7 +1,8 @@
 //! System load sampler — CPU, GPU, RAM, VRAM. No kernel driver.
 //!
-//! Temperatures are deliberately absent: reading them needs a ring-0
+//! The CPU's temperature is deliberately absent: reading it needs a ring-0
 //! driver (WinRing0-class), which is a security liability we won't ship.
+//! The GPU's comes from its own driver (what Task Manager shows).
 //! Everything here comes from documented user-mode APIs:
 //!
 //! - CPU: `GetSystemTimes` deltas between samples.
@@ -15,6 +16,8 @@
 //! One worker thread samples every [`INTERVAL`]; the UI reads snapshots.
 
 pub mod gpu;
+#[cfg(windows)]
+mod gputemp;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,6 +36,8 @@ pub struct Snapshot {
     pub ram_total: u64,
     pub vram_used: Option<u64>,
     pub vram_total: Option<u64>,
+    /// GPU temperature, °C.
+    pub gpu_temp: Option<f32>,
     /// RSOverlay's own footprint (the "how light are we" numbers).
     pub own: Own,
 }
@@ -132,6 +137,11 @@ mod imp {
         let core_pdh = CorePdh::open();
         let vram_total = largest_dedicated_vram();
         let adapter3 = largest_adapter3();
+        let temp = adapter3.as_ref().and_then(|a| {
+            let mut d = DXGI_ADAPTER_DESC1::default();
+            unsafe { a.GetDesc1(&mut d) }.ok()?;
+            crate::gputemp::GpuTemp::open(d.AdapterLuid)
+        });
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
         let mut prev_own = own_ticks();
         let mut prev_wall = std::time::Instant::now();
@@ -146,6 +156,7 @@ mod imp {
             let mut snap = Snapshot {
                 cpu_pct: prev.zip(now).and_then(|(p, n)| cpu_pct(p, n)),
                 vram_total,
+                gpu_temp: temp.as_ref().and_then(|t| t.read()),
                 ..Default::default()
             };
             prev = now;
@@ -411,6 +422,7 @@ mod imp {
                 snap.gpu_pct = g.busy_pct;
                 snap.vram_used = g.vram_used;
                 snap.vram_total = g.vram_total;
+                snap.gpu_temp = g.temp;
             }
             if let Ok(mut s) = shared.lock() {
                 *s = snap;
