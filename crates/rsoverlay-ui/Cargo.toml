@@ -22,6 +22,9 @@ rsoverlay-sysinfo.workspace = true
 rsoverlay-input.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 serde.workspace = true
+# System fallback fonts: check they parse (egui's own version), map them.
+ab_glyph = "0.2"
+memmap2 = "0.9"
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [

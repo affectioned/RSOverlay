@@ -369,6 +369,9 @@ pub struct DevView {
     pub windows_up: bool,
     /// The keyboard was open when the Windows button hid everything.
     pub kb_hidden_with_windows: bool,
+    /// The Windows button just brought the keyboard back: it returns where
+    /// it was instead of in front of you (the VR shell takes this).
+    pub kb_back_with_windows: bool,
     /// Screenshots / previews only: battery-life estimates to show (the
     /// real ones need minutes of history).
     pub demo_battery_estimates: Option<Vec<Option<String>>>,
@@ -583,6 +586,7 @@ impl Default for DevView {
             focus_mode: false,
             windows_up: false,
             kb_hidden_with_windows: false,
+            kb_back_with_windows: false,
             demo_battery_estimates: None,
             dashboard_open: false,
             gamepad: Default::default(),
@@ -886,6 +890,7 @@ impl DevView {
         self.windows_up = !self.windows_up;
         if self.windows_up {
             if std::mem::take(&mut self.kb_hidden_with_windows) {
+                self.kb_back_with_windows = !self.show_keyboard;
                 self.show_keyboard = true;
             }
         } else {
@@ -3703,6 +3708,7 @@ mod windows_button_tests {
         assert!(!d.windows_up && !d.show_keyboard, "one press hides both");
         d.toggle_windows();
         assert!(d.windows_up && d.show_keyboard, "keyboard comes back with the windows");
+        assert!(d.kb_back_with_windows, "...where it was");
         // Keyboard wasn't open: it stays closed when the windows return.
         let mut d = DevView { windows_up: true, show_keyboard: false, ..Default::default() };
         d.toggle_windows();

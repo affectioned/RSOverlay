@@ -2814,11 +2814,13 @@ dependencies = [
 name = "rsoverlay-ui"
 version = "0.2.0"
 dependencies = [
+ "ab_glyph",
  "anyhow",
  "chrono",
  "egui",
  "egui-wgpu",
  "egui_extras",
+ "memmap2",
  "rsoverlay-audio",
  "rsoverlay-core",
  "rsoverlay-discord",

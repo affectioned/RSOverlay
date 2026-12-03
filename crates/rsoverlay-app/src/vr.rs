@@ -656,21 +656,23 @@ mod imp {
         }
     }
 
-    /// Where a freshly summoned dashboard goes: in front of the HMD along
-    /// its *horizontal* gaze, a little below eye line, upright and facing
-    /// the wearer (overlays are visible from their +Z side).
     /// How far behind the dashboard a window opened from it appears.
     const SPAWN_BEHIND_DASH_M: f32 = 0.45;
 
+    /// Where a freshly summoned dashboard goes: ahead of the wearer, a
+    /// little below eye line, facing them (overlays are visible from their
+    /// +Z side). Upright, or tilted with the head when lying down
+    /// ([`view_frame`]).
     fn summon_pose(hmd: &HmdMatrix34_t) -> Affine3A {
-        let h = to_affine(hmd);
-        let fwd = -h.matrix3.z_axis;
-        let flat = Vec3A::new(fwd.x, 0.0, fwd.z).try_normalize().unwrap_or(Vec3A::NEG_Z);
-        let pos = h.translation + flat * DASH_DISTANCE_M + Vec3A::new(0.0, DASH_DROP_M, 0.0);
-        let z = -flat; // face back toward the wearer
-        let y = Vec3A::Y;
-        let x = y.cross(z);
-        Affine3A::from_cols(x, y, z, pos)
+        view_frame(&to_affine(hmd)) * Affine3A::from_translation(glam::Vec3::new(0.0, DASH_DROP_M, -DASH_DISTANCE_M))
+    }
+
+    /// Where the keyboard opens: ahead and low, its face tilted up toward
+    /// the wearer.
+    fn keyboard_summon_pose(hmd: &HmdMatrix34_t) -> Affine3A {
+        view_frame(&to_affine(hmd))
+            * Affine3A::from_translation(glam::Vec3::new(0.0, KB_DROP_M, -KB_DISTANCE_M))
+            * Affine3A::from_rotation_x(KB_TILT_DEG.to_radians())
     }
 
     /// A floating panel, dockable to world / head / hands: either a
@@ -769,6 +771,9 @@ mod imp {
         /// Settings > VR panels > Tilt with the controller: the panel's
         /// rotation relative to the controller at grab start.
         tilt: Option<glam::Quat>,
+        /// Which way is up for the panel while it's held: the room's, or
+        /// your head's when you grabbed it lying down.
+        up: Vec3A,
         /// One-stick-action lock: Some(true) = scaling, Some(false) =
         /// push/pull, None = stick centred (nothing chosen yet).
         axis: Option<bool>,
@@ -2298,7 +2303,8 @@ mod imp {
                                 let (_, panel_rot, _) = p.to_scale_rotation_translation();
                                 hand_rot.inverse() * panel_rot
                             });
-                            grab = Some(Grab { hand: c.hand, panel: i, dist, offset, second: None, smoothed: p, followers, size0, tilt, axis: None });
+                            let up = hmd.as_ref().map_or(Vec3A::Y, |h| view_frame(&to_affine(h)).matrix3.y_axis);
+                            grab = Some(Grab { hand: c.hand, panel: i, dist, offset, second: None, smoothed: p, followers, size0, tilt, up, axis: None });
                             grabbed_hand = Some(c.hand);
                         }
                     }
@@ -2343,7 +2349,7 @@ mod imp {
                         // Orient first (from the grab point), then hang the
                         // panel off it by the scaled grab offset.
                         let (_, hand_rot, _) = to_affine(&c.pose).to_scale_rotation_translation();
-                        let target = grab_target(hit, g.offset, width, g.tilt, hand_rot, eye);
+                        let target = grab_target(hit, g.offset, width, g.tilt, hand_rot, eye, g.up);
                         g.smoothed = smooth(g.smoothed, target, dt, dev_view.pointer.grab_smoothing);
                         let p = g.smoothed;
                         if g.panel == 0 {
@@ -2838,21 +2844,19 @@ mod imp {
                 // Gather every world-docked panel into an arc in front of
                 // you (XSO's recenter); hand/head-docked ones stay put.
                 let base = summon_pose(h);
-                let eye = to_affine(h).translation;
+                let view = view_frame(&to_affine(h));
+                let (eye, up) = (view.translation, view.matrix3.y_axis);
                 let world: Vec<usize> = (0..wins.len()).filter(|&k| wins[k].attach == Attach::World).collect();
                 let n = world.len() as f32;
                 for (j, &k) in world.iter().enumerate() {
                     let t = if n > 1.0 { j as f32 / (n - 1.0) - 0.5 } else { 0.0 };
                     let pos = base.translation - base.matrix3.z_axis * 0.25 + base.matrix3.x_axis * (t * 0.55 * n.min(4.0));
-                    let p = face(pos, eye);
+                    let p = face_up(pos, eye, up);
                     let _ = overlay.set_transform_absolute(wins[k].panel.handle, &from_affine(&p));
                     wins[k].world = p;
                 }
                 if kb.visible && !keyboard.locked_pos {
-                    let fwd = -base.matrix3.z_axis;
-                    let pos = eye + Vec3A::new(fwd.x, 0.0, fwd.z).normalize_or_zero() * KB_DISTANCE_M + Vec3A::new(0.0, KB_DROP_M, 0.0);
-                    let p = Affine3A { translation: pos, ..base } * Affine3A::from_rotation_x(KB_TILT_DEG.to_radians());
-                    let p = Affine3A { translation: pos, ..p };
+                    let p = keyboard_summon_pose(h);
                     let _ = overlay.set_transform_absolute(kb.handle, &from_affine(&p));
                     kb_pose = Some(p);
                 }
@@ -2965,17 +2969,14 @@ mod imp {
 
             prof.mark("popout");
             // ── Keyboard overlay (own panel, both hands type).
+            let kb_back = std::mem::take(&mut dev_view.kb_back_with_windows);
             if dev_view.show_keyboard != kb.visible {
                 if dev_view.show_keyboard {
-                    if let Some(h) = &hmd {
-                        // Ahead and low, face tilted up toward you.
-                        let base = summon_pose(h);
-                        let fwd = -base.matrix3.z_axis;
-                        let pos = to_affine(h).translation + Vec3A::new(fwd.x, 0.0, fwd.z).normalize_or_zero() * KB_DISTANCE_M
-                            + Vec3A::new(0.0, KB_DROP_M, 0.0);
-                        let tilt = Affine3A::from_rotation_x(KB_TILT_DEG.to_radians());
-                        let p = Affine3A { translation: pos, ..base } * tilt;
-                        let p = Affine3A { translation: pos, ..p };
+                    // Back with the windows, or pinned: where it was.
+                    // Otherwise it opens in front of you.
+                    let stay = kb_pose.is_some() && (kb_back || keyboard.locked_pos);
+                    if let (false, Some(h)) = (stay, &hmd) {
+                        let p = keyboard_summon_pose(h);
                         let _ = overlay.set_transform_absolute(kb.handle, &from_affine(&p));
                         kb_pose = Some(p);
                     }
@@ -3192,10 +3193,10 @@ mod imp {
                         })
                         .collect();
                     wall.sort();
-                    let eye = to_affine(h).translation;
-                    let fwd = -to_affine(h).matrix3.z_axis;
+                    let view = view_frame(&to_affine(h));
                     let widths = vec![WALL_WIDTH_M; wall.len()];
-                    for (pose, (_, k)) in arc_poses(eye, fwd, &widths, WALL_RADIUS_M, WALL_GAP_M, DASH_DROP_M).into_iter().zip(wall) {
+                    for (pose, (_, k)) in arc_poses(Vec3A::ZERO, Vec3A::NEG_Z, &widths, WALL_RADIUS_M, WALL_GAP_M, DASH_DROP_M).into_iter().zip(wall) {
+                        let pose = view * pose;
                         let w = &mut wins[k];
                         w.rel = None;
                         w.attach = Attach::World;
@@ -3235,9 +3236,7 @@ mod imp {
                         }
                     };
                     if let Some(k) = k {
-                        let eye = to_affine(h).translation;
-                        let fwd = -to_affine(h).matrix3.z_axis;
-                        let pose = arc_poses(eye, fwd, &[BIG_WIDTH_M], BIG_DISTANCE_M, 0.0, DASH_DROP_M)[0];
+                        let pose = view_frame(&to_affine(h)) * arc_poses(Vec3A::ZERO, Vec3A::NEG_Z, &[BIG_WIDTH_M], BIG_DISTANCE_M, 0.0, DASH_DROP_M)[0];
                         let w = &mut wins[k];
                         w.rel = None;
                         w.attach = Attach::World;

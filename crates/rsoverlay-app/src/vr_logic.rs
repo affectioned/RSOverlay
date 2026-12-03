@@ -105,11 +105,9 @@ pub(crate) const TUTORIAL_SIGHT_DEG: f32 = 55.0;
 pub(crate) const TUTORIAL_LOST_S: f64 = 1.2;
 
 pub(crate) fn tutorial_pose(hmd: &Affine3A) -> Affine3A {
-    let fwd = -hmd.matrix3.z_axis;
-    let flat = Vec3A::new(fwd.x, 0.0, fwd.z).try_normalize().unwrap_or(Vec3A::NEG_Z);
     // Turn toward your right (clockwise seen from above).
-    let aim = Quat::from_rotation_y(-TUTORIAL_YAW_DEG.to_radians()) * flat;
-    face(hmd.translation + aim * TUTORIAL_DISTANCE_M + Vec3A::new(0.0, TUTORIAL_DROP_M, 0.0), hmd.translation)
+    let aim = Quat::from_rotation_y(-TUTORIAL_YAW_DEG.to_radians()) * Vec3A::NEG_Z;
+    view_frame(hmd) * face(aim * TUTORIAL_DISTANCE_M + Vec3A::new(0.0, TUTORIAL_DROP_M, 0.0), Vec3A::ZERO)
 }
 
 /// Is the card within `cone_deg` of where you're looking?
@@ -119,11 +117,42 @@ pub(crate) fn tutorial_in_sight(hmd: &Affine3A, card: &Affine3A, cone_deg: f32) 
     gaze.dot(to).clamp(-1.0, 1.0).acos().to_degrees() < cone_deg
 }
 
-/// Upright pose at `pos` whose +Z (visible face) points at `eye`.
-/// No roll — panels stay level however you twist the controller.
+/// Head tilted further than this from upright counts as lying down
+/// (unless you're looking down).
+pub(crate) const RECLINED_DEG: f32 = 35.0;
+/// Looking further down than this is looking at the floor, not lying.
+const LOOK_DOWN_DEG: f32 = 20.0;
+
+/// The frame panels are placed in: at your eyes, +X right, +Y up, −Z
+/// ahead. Upright it is level, along your horizontal gaze. Lying down it
+/// follows your head instead, so "in front" is where you look (the
+/// ceiling) and not over your chest.
+pub(crate) fn view_frame(hmd: &Affine3A) -> Affine3A {
+    let (right, up, fwd) = (hmd.matrix3.x_axis, hmd.matrix3.y_axis, -hmd.matrix3.z_axis);
+    let reclined = up.y < RECLINED_DEG.to_radians().cos() && fwd.y > -LOOK_DOWN_DEG.to_radians().sin();
+    if reclined {
+        // On your back: a slightly turned head doesn't roll the panels.
+        // On your side they turn with your head.
+        let z = (-fwd).try_normalize().unwrap_or(Vec3A::Z);
+        let level = Vec3A::Y.cross(z).normalize_or_zero();
+        let level = level * level.dot(right).signum();
+        let x = if level.dot(right) > 20f32.to_radians().cos() { level } else { right };
+        return Affine3A::from_cols(x, z.cross(x), z, hmd.translation);
+    }
+    let z = -Vec3A::new(fwd.x, 0.0, fwd.z).try_normalize().unwrap_or(Vec3A::NEG_Z);
+    Affine3A::from_cols(Vec3A::Y.cross(z), Vec3A::Y, z, hmd.translation)
+}
+
+/// Pose at `pos` whose +Z (visible face) points at `eye`, upright in the
+/// room. No roll: panels stay level however you twist the controller.
 pub(crate) fn face(pos: Vec3A, eye: Vec3A) -> Affine3A {
+    face_up(pos, eye, Vec3A::Y)
+}
+
+/// [`face`] with another "up" (lying down: your head's).
+pub(crate) fn face_up(pos: Vec3A, eye: Vec3A, up: Vec3A) -> Affine3A {
     let z = (eye - pos).try_normalize().unwrap_or(Vec3A::Z);
-    let x = Vec3A::Y.cross(z).try_normalize().unwrap_or(Vec3A::X);
+    let x = up.cross(z).try_normalize().unwrap_or(Vec3A::X);
     let y = z.cross(x);
     Affine3A::from_cols(x, y, z, pos)
 }
@@ -193,16 +222,16 @@ pub(crate) fn stick(v: f32) -> f32 {
 /// Where a grabbed panel goes this frame. `hit` is the laser point the
 /// panel is held at, `offset` the grab point → centre in panel axes per
 /// metre of width. With `tilt` (the panel's rotation relative to the
-/// hand at grab) it turns with the hand; without, it stays upright and
+/// hand at grab) it turns with the hand; without, it keeps `up` up and
 /// faces `eye`.
-pub(crate) fn grab_target(hit: Vec3A, offset: Vec3A, width: f32, tilt: Option<Quat>, hand_rot: Quat, eye: Option<Vec3A>) -> Affine3A {
+pub(crate) fn grab_target(hit: Vec3A, offset: Vec3A, width: f32, tilt: Option<Quat>, hand_rot: Quat, eye: Option<Vec3A>, up: Vec3A) -> Affine3A {
     let mut target = match tilt {
         Some(rel) => Affine3A::from_rotation_translation(hand_rot * rel, hit.into()),
-        None => face(hit, eye.unwrap_or(hit + Vec3A::Z)),
+        None => face_up(hit, eye.unwrap_or(hit + Vec3A::Z), up),
     };
     target.translation = hit + target.matrix3 * (offset * width);
     if let (Some(e), None) = (eye, tilt) {
-        target = Affine3A { translation: target.translation, ..face(target.translation, e) };
+        target = Affine3A { translation: target.translation, ..face_up(target.translation, e, up) };
     }
     target
 }
@@ -1138,6 +1167,38 @@ mod sim {
     use super::*;
 
     #[test]
+    fn view_frame_is_level_upright_and_follows_the_head_lying_down() {
+        let at = |q: Quat| Affine3A::from_rotation_translation(q, EYE.into());
+        let pitch = |d: f32| Quat::from_rotation_x(d.to_radians());
+        // Standing, looking a bit up or far down: level, straight ahead.
+        for d in [0.0, 25.0, -30.0, -70.0] {
+            let v = view_frame(&at(pitch(d)));
+            assert!((v.matrix3.y_axis - Vec3A::Y).length() < 1e-4, "pitch {d}: {v:?}");
+            assert!((v.matrix3.z_axis - Vec3A::Z).length() < 1e-4, "pitch {d}");
+        }
+        // On your back, propped up or flat, even past vertical: where you look.
+        for d in [45.0, 70.0, 90.0, 100.0] {
+            let h = at(pitch(d));
+            let v = view_frame(&h);
+            assert!((v.matrix3.z_axis - h.matrix3.z_axis).length() < 1e-4, "back {d}");
+            assert!((v.matrix3.y_axis - h.matrix3.y_axis).length() < 1e-3, "back {d}");
+        }
+        // Head turned a little on the pillow: the panels don't roll.
+        let v = view_frame(&at(pitch(60.0) * Quat::from_rotation_z(10f32.to_radians())));
+        assert!(v.matrix3.x_axis.y.abs() < 1e-4);
+        // On your side: the panels lie on their side too, ahead.
+        let h = at(Quat::from_rotation_z(90f32.to_radians()));
+        let v = view_frame(&h);
+        assert!((v.matrix3.y_axis - h.matrix3.y_axis).length() < 1e-4);
+        assert!((v.matrix3.determinant() - 1.0).abs() < 1e-4);
+        // A panel dragged overhead keeps the head's up.
+        let h = at(pitch(90.0));
+        let up = view_frame(&h).matrix3.y_axis;
+        let p = grab_target(EYE + Vec3A::Y, Vec3A::ZERO, 1.0, None, Quat::IDENTITY, Some(EYE), up);
+        assert!((p.matrix3.y_axis - up).length() < 1e-4);
+    }
+
+    #[test]
     fn tutorial_card_sits_ahead_to_the_right_facing_you() {
         let hmd = Affine3A::from_translation(glam::Vec3::new(0.5, 1.7, 0.2));
         let p = tutorial_pose(&hmd);
@@ -1389,20 +1450,20 @@ mod sim {
         let rolled = Quat::from_rotation_z(30f32.to_radians());
 
         // Default: the hand rolls 30°, the panel stays level and faces you.
-        let p = grab_target(hit, Vec3A::ZERO, 1.0, None, rolled, Some(EYE));
+        let p = grab_target(hit, Vec3A::ZERO, 1.0, None, rolled, Some(EYE), Vec3A::Y);
         assert!(p.matrix3.x_axis.y.abs() < 1e-4, "no roll: {:?}", p.matrix3.x_axis);
         let to_eye = (EYE - p.translation).normalize();
         assert!(p.matrix3.z_axis.dot(to_eye) > 0.999);
 
         // Tilt on: grabbed level (rel = identity), the hand rolls 30° → the
         // panel rolls 30° with it.
-        let p = grab_target(hit, Vec3A::ZERO, 1.0, Some(Quat::IDENTITY), rolled, Some(EYE));
+        let p = grab_target(hit, Vec3A::ZERO, 1.0, Some(Quat::IDENTITY), rolled, Some(EYE), Vec3A::Y);
         let roll = p.matrix3.x_axis.y.atan2(p.matrix3.x_axis.x).to_degrees();
         assert!((roll - 30.0).abs() < 0.1, "roll {roll}");
 
         // The grab point stays under the laser: a panel held by its left
         // edge hangs to the right of the hit.
-        let p = grab_target(hit, Vec3A::new(0.5, 0.0, 0.0), 1.0, None, Quat::IDENTITY, Some(EYE));
+        let p = grab_target(hit, Vec3A::new(0.5, 0.0, 0.0), 1.0, None, Quat::IDENTITY, Some(EYE), Vec3A::Y);
         assert!(p.translation.x > hit.x + 0.45);
     }
 

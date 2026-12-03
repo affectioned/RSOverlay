@@ -474,7 +474,7 @@ Dual-licensed under either of [MIT](LICENSE-MIT) or
 [Apache-2.0](LICENSE-APACHE), at your option. Bundled third-party assets
 keep their own licences:
 
-- Fonts: Inter, SIL Open Font License (`crates/rsoverlay-ui/src/fonts/`)
+- Fonts: Inter, SIL Open Font License (`crates/rsoverlay-ui/src/fonts/`); other scripts use the system's installed fonts
 - Icons: [Tabler Icons](https://tabler.io/icons), MIT
   (`crates/rsoverlay-ui/src/icons/`)
 - Alert sounds: Kenney's

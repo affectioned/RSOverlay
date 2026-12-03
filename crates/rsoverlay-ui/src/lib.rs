@@ -25,6 +25,7 @@ pub mod now_playing;
 pub mod platform;
 pub mod search;
 pub mod shell;
+mod sysfonts;
 pub mod system;
 pub mod theme;
 pub mod tutorial;
