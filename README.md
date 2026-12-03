@@ -32,6 +32,12 @@ Free alternative to **XSOverlay** · Windows · SteamVR · MIT OR Apache-2.0
 - CPU, GPU, RAM, VRAM and VR frame rate, red when the game falls behind
 - You pick what it shows and arrange it in VR
 
+**Performance log**
+
+- Optional: records how each game ran, with average fps, 1% low and a graph
+- CPU and GPU frame times, reprojection, load and GPU temperature
+- A CSV per session; nothing leaves your PC
+
 **Keyboard**
 
 - Uses your own keyboard layout; keys really hold down, so it works in games
