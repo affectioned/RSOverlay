@@ -550,6 +550,8 @@ pub fn run(
     if matches!(preset, Preset::KeyboardFull | Preset::KeyboardFullNoPad) {
         keyboard.layout = rsoverlay_ui::vrkeyboard::KbLayout::Full;
         keyboard.hide_numpad = preset == Preset::KeyboardFullNoPad;
+        keyboard.suggestions = true;
+        keyboard.set_word_for_preview("keyb");
     }
     if preset == Preset::KeyboardFavs {
         keyboard.fav_open = true;

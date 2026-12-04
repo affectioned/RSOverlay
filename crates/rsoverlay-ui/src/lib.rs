@@ -26,6 +26,7 @@ pub mod platform;
 pub mod perflog;
 pub mod search;
 pub mod shell;
+pub mod suggest;
 mod sysfonts;
 pub mod system;
 pub mod theme;

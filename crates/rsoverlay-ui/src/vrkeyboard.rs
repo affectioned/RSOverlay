@@ -434,6 +434,17 @@ pub struct VrKeyboard {
     /// other hand typed while it was held (then letting go releases it:
     /// hold Alt with one hand, tap Tab with the other).
     mod_hold: [Option<(ScanKey, bool)>; 2],
+    /// Word suggestions on (Settings › Keyboard; set by the app).
+    pub suggestions: bool,
+    /// The word being typed, as far as the keyboard knows (its own keys
+    /// since the last space / Enter / click elsewhere).
+    word: String,
+    /// Completions shown for `word`.
+    shown: Vec<String>,
+    shown_for: String,
+    /// Words finished this session, by lowercase: they rank higher.
+    /// Memory only.
+    used: std::collections::HashMap<String, u16>,
     /// Labels under the *opposite* Shift state — drawn small in the
     /// key's corner as the secondary legend.
     alt_labels: HashMap<ScanKey, String>,
@@ -476,6 +487,24 @@ pub struct KbFrame {
     pub mic: bool,
 }
 
+/// What the suggestion strip shows (pure geometry, for drawing and hits).
+fn chip_layout(painter: &egui::Painter, area: egui::Rect, words: &[String]) -> Vec<egui::Rect> {
+    let font = egui::FontId::proportional(theme::SIZE_BODY);
+    let (gap, pad) = (8.0, 14.0);
+    let mut x = area.left();
+    let mut out = Vec::new();
+    for w in words {
+        let tw = painter.layout_no_wrap(w.clone(), font.clone(), theme::FG_PRIMARY).size().x;
+        let r = egui::Rect::from_min_max(egui::pos2(x, area.center().y - 16.0), egui::pos2(x + tw + pad * 2.0, area.center().y + 16.0));
+        if r.right() > area.right() {
+            break;
+        }
+        x = r.right() + gap;
+        out.push(r);
+    }
+    out
+}
+
 /// Which typing click a key makes.
 fn key_sound(kind: Kind, scan: u16) -> rsoverlay_audio::typing::KeySound {
     use rsoverlay_audio::typing::KeySound as S;
@@ -512,10 +541,80 @@ fn slot(h: Hand) -> usize {
 }
 
 impl VrKeyboard {
+    /// Typing went somewhere else (a click into a window, dictation):
+    /// the keyboard no longer knows the word under the cursor.
+    pub fn reset_word(&mut self) {
+        self.word.clear();
+    }
+
+    /// Preview harness: pretend `w` was typed on the keys.
+    pub fn set_word_for_preview(&mut self, w: &str) {
+        self.word = w.to_string();
+    }
+
+    /// Track the word being typed after a key press.
+    fn track_word(&mut self, k: &Key) {
+        let ctrl_alt = self.mod_active(Mod::Ctrl) || self.mod_active(Mod::Alt);
+        match k.kind {
+            Kind::Mod(..) => {}
+            Kind::Char if !ctrl_alt => match self.labels.get(&k.k) {
+                Some(t) if t.chars().all(crate::suggest::is_word_char) => self.word.push_str(t),
+                _ => self.finish_word(),
+            },
+            _ if k.k == BACKSPACE => {
+                self.word.pop();
+            }
+            _ => self.finish_word(),
+        }
+    }
+
+    /// The word ended (space, Enter, punctuation): remember it if it's a
+    /// real word, so it ranks higher next time.
+    fn finish_word(&mut self) {
+        let w = std::mem::take(&mut self.word);
+        if let Some(list) = crate::suggest::for_language(&self.lang) {
+            if w.chars().count() > 1 && list.contains(&w) {
+                let n = self.used.entry(w.to_lowercase()).or_insert(0);
+                *n = (*n + 15).min(120);
+            }
+        }
+    }
+
+    /// Completions for the current word (cached per word).
+    fn completions(&mut self) -> &[String] {
+        let on = self.suggestions && !self.fav_open && !self.word.is_empty();
+        if !on {
+            self.shown.clear();
+            self.shown_for.clear();
+        } else if self.shown_for != self.word {
+            self.shown = crate::suggest::for_language(&self.lang).map(|l| l.complete(&self.word, crate::suggest::MAX, &self.used)).unwrap_or_default();
+            self.shown_for = self.word.clone();
+        }
+        &self.shown
+    }
+
+    /// Finish the current word as `word` (+ a space), wherever typing goes.
+    fn accept(&mut self, word: &str, internal: bool, out: &mut KbFrame) {
+        let rest = crate::suggest::rest_of(&self.word, word);
+        // A sticky Shift would capitalise the rest.
+        self.release_sticky();
+        if self.vrchat {
+            self.vrc_buf.push_str(&rest);
+        } else if internal {
+            out.text.push(egui::Event::Text(rest));
+        } else {
+            let _ = rsoverlay_input::type_text(&rest);
+        }
+        self.word = word.to_string();
+        self.finish_word();
+        self.label_at = f64::NEG_INFINITY;
+    }
+
     /// Add dictated text to the VRChat message being composed (Enter
     /// still sends it, so it can be checked first).
     pub fn append_vrc(&mut self, text: &str) {
         let t = text.trim();
+        self.word.clear();
         if t.is_empty() {
             return;
         }
@@ -715,6 +814,13 @@ impl VrKeyboard {
         let lang_r = place(72.0, self.multi_layout);
         // Bar text never runs under the buttons.
         let painter_bar = painter.with_clip_rect(egui::Rect::from_min_max(bar.min, egui::pos2(right, bar.max.y)));
+        // Suggestions take the caption's place (VRChat mode: after the
+        // message, which keeps the left part of the bar).
+        let busy_caption = !matches!(self.dictation, Dictation::Idle) || self.blocked;
+        let words: Vec<String> = if busy_caption { Vec::new() } else { self.completions().to_vec() };
+        let chip_left = if self.vrchat { bar.left() + (right - bar.left()) * 0.45 } else { bar.left() };
+        let chips = chip_layout(&painter, egui::Rect::from_min_max(egui::pos2(chip_left, bar.top()), egui::pos2(right - 8.0, bar.bottom())), &words);
+        let chips_on = !chips.is_empty();
         let caption = |t: &str, c: egui::Color32| {
             painter_bar.text(bar.left_center(), egui::Align2::LEFT_CENTER, t, egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), c);
         };
@@ -724,11 +830,13 @@ impl VrKeyboard {
             caption(&t.to_uppercase(), accent);
         } else if let Dictation::Failed(t) = &self.dictation {
             caption(&format!("Voice typing failed: {t}"), theme::DANGER);
+        } else if chips_on && !self.vrchat {
+            // The chips below say it all.
         } else if self.vrchat {
             let shown = if self.vrc_buf.is_empty() { "VRChat message… (Enter sends)".to_string() } else { format!("{}|", self.vrc_buf) };
             painter_bar.text(bar.left_center(), egui::Align2::LEFT_CENTER, shown,
                 egui::FontId::proportional(theme::SIZE_BODY), if self.vrc_buf.is_empty() { theme::FG_MUTED } else { theme::FG_PRIMARY });
-        } else if internal {
+        } else if internal && !chips_on {
             painter_bar.text(bar.left_center(), egui::Align2::LEFT_CENTER, "TYPING INTO RSOVERLAY",
                 egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), accent);
         } else if self.blocked {
@@ -839,7 +947,17 @@ impl VrKeyboard {
                     ctrl_chord(if paste_r.contains(p) { 0x2F } else { 0x2E }, internal, &mut out.text);
                     continue;
                 }
+                if let Some(i) = chips.iter().position(|r| r.contains(p)) {
+                    let w = words[i].clone();
+                    self.accept(&w, internal, &mut out);
+                    self.pressed_at[s] = Some(time);
+                    self.last_hand = Some(s);
+                    out.haptic.push(hand);
+                    out.sounds.push(rsoverlay_audio::typing::KeySound::Key);
+                    continue;
+                }
                 if let Some(k) = key_at(p) {
+                    self.track_word(&k);
                     self.pressed_at[s] = Some(time);
                     self.last_hand = Some(s);
                     out.haptic.push(hand);
@@ -1070,6 +1188,12 @@ impl VrKeyboard {
             painter.text(repeat_r.center(), egui::Align2::CENTER_CENTER,
                 if self.auto_repeat { "repeat: on" } else { "hold: real" },
                 egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), if self.auto_repeat { accent } else { theme::FG_PRIMARY });
+        }
+
+        for (r, w) in chips.iter().zip(&words) {
+            let hover = hovered.iter().any(|p| r.contains(*p));
+            painter.rect_filled(*r, 10.0, if hover { crate::theme::BG_HOVER } else { crate::theme::BG_RAISED });
+            painter.text(r.center(), egui::Align2::CENTER_CENTER, w, egui::FontId::proportional(theme::SIZE_BODY), theme::FG_PRIMARY);
         }
 
         // No cursor of its own: in VR the laser's ring is the cursor

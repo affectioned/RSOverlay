@@ -486,6 +486,11 @@ mod win {
 
 /// Why typing into other apps can't work right now, in words for Settings
 /// (`None` when it can, and always on Windows).
+/// Type `text` into whatever has keyboard focus, as characters (not keys).
+pub fn type_text(text: &str) -> Result<()> {
+    text.chars().try_for_each(type_char_impl)
+}
+
 pub fn typing_unavailable() -> Option<String> {
     #[cfg(target_os = "linux")]
     {

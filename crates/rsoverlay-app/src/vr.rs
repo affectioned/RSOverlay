@@ -3086,6 +3086,7 @@ mod imp {
                 let accent = dev_view.effective_accent();
                 let mut kf = rsoverlay_ui::vrkeyboard::KbFrame::default();
                 kb.render(&gpu, &overlay, time, dt, Vec::new(), |ctx| {
+                    keyboard.suggestions = dev_view.kb_prefs.suggestions;
                     kf = keyboard.frame(ctx, &hands, time, accent, internal);
                     if let Some((2, h)) = hud {
                         rsoverlay_ui::shell::paint_grab_hud(ctx, h, accent);
@@ -3601,6 +3602,8 @@ mod imp {
                                         if let Some(hwnd) = mirror.window_hwnd() {
                                             rsoverlay_capture::window::focus_window(hwnd);
                                         }
+                                        // The text cursor may have moved: a new word.
+                                        keyboard.reset_word();
                                         let _ = inj.button(&geom, x, y, btn, true);
                                         w.down = Some(btn);
                                     } else if !*pressed {

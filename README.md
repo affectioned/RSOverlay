@@ -42,6 +42,8 @@ Free alternative to **XSOverlay** · Windows · SteamVR · MIT OR Apache-2.0
 
 - Uses your own keyboard layout; keys really hold down, so it works in games
 - Voice typing in many languages, run on your graphics card so the CPU stays free
+- Full-size layout with arrows, navigation keys and a numpad
+- Word suggestions as you type (English; can be turned off)
 - VRChat chatbox mode
 - Silent mode with haptics only
 
@@ -205,6 +207,13 @@ Build from source:
 - Physical layout with labels from your system keyboard layout
 - Real key hold (no fake auto-repeat, which matters in games), sticky and
   lockable modifiers, VRChat chatbox mode; minimal, compact or full
+- Full: a full-size keyboard (F-keys, Ins/Home/PgUp, arrows, Cut/Copy/Paste
+  and a numpad you can hide with the Numpad button); keys keep their size,
+  the panel gets wider. Hold a modifier with one hand and type with the other
+- Word suggestions: up to five ways to finish the word you're typing, above
+  the keys; tap one to type the rest and a space. English for now; words
+  you finish rank higher until RSOverlay closes (kept in memory only). Off
+  in Settings › Keyboard › Word suggestions
 - Favourites: tap the star on the keyboard's bar to save the keyboard as it
   is (where it floats, its size, layout, opacity, pin, repeat and VRChat
   mode; up to five) and to switch between them later; the keyboard glides
@@ -485,6 +494,12 @@ keep their own licences:
 
 - Fonts: Inter, SIL Open Font License (`crates/rsoverlay-ui/src/fonts/`); other scripts use the system's installed fonts
 - Icons: [Tabler Icons](https://tabler.io/icons), MIT
+- Suggestion word list: from HeliBoard's
+  [aosp-dictionaries](https://codeberg.org/Helium314/aosp-dictionaries),
+  built from the [Leipzig Corpora Collection](https://wortschatz.uni-leipzig.de/),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); top 50,000
+  words, possibly offensive ones removed
+  (`crates/rsoverlay-ui/assets/words/`, made by `tools/make-wordlist.py`)
   (`crates/rsoverlay-ui/src/icons/`)
 - Alert sounds: Kenney's
   [Interface Sounds](https://kenney.nl/assets/interface-sounds), CC0;
