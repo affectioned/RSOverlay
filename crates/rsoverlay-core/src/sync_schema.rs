@@ -37,6 +37,7 @@ pub static SCHEMA: Schema = Schema {
         "vr_state.kb_auto_repeat",
         "vr_state.kb_full",
         "vr_state.kb_minimal",
+        "vr_state.kb_hide_numpad",
         "vr_state.kb_vrchat",
         "kb_favourites.list",
         // Virtual StreamDeck buttons.

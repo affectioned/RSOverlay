@@ -34,40 +34,126 @@ enum Kind {
     /// Fixed label (Esc, Tab, arrows…).
     Named(&'static str),
     Mod(Mod, &'static str),
+    /// Ctrl + this scan code in one press (Cut / Copy / Paste). The key's
+    /// own `k` is a private id, so it never lights up with X / C / V.
+    Chord(u16, &'static str),
+    /// Empty space between key blocks (never drawn, never hit).
+    Gap,
 }
 
 #[derive(Copy, Clone, Debug)]
 struct Key {
     k: ScanKey,
     w: f32,
+    /// Rows tall (the numpad's + and Enter are 2).
+    h: f32,
     kind: Kind,
 }
 
 const fn ch(scan: u16) -> Key {
-    Key { k: ScanKey::new(scan), w: 1.0, kind: Kind::Char }
+    Key { k: ScanKey::new(scan), w: 1.0, h: 1.0, kind: Kind::Char }
 }
 const fn named(k: ScanKey, w: f32, l: &'static str) -> Key {
-    Key { k, w, kind: Kind::Named(l) }
+    Key { k, w, h: 1.0, kind: Kind::Named(l) }
 }
 const fn modk(k: ScanKey, w: f32, m: Mod, l: &'static str) -> Key {
-    Key { k, w, kind: Kind::Mod(m, l) }
+    Key { k, w, h: 1.0, kind: Kind::Mod(m, l) }
+}
+const fn gap(w: f32) -> Key {
+    Key { k: ScanKey::new(0), w, h: 1.0, kind: Kind::Gap }
+}
+const fn tall(k: ScanKey, l: &'static str) -> Key {
+    Key { k, w: 1.0, h: 2.0, kind: Kind::Named(l) }
+}
+const fn chord(scan: u16, l: &'static str) -> Key {
+    Key { k: ScanKey::new(0x100 | scan), w: 1.0, h: 1.0, kind: Kind::Chord(scan, l) }
 }
 
 const ISO_KEY: ScanKey = ScanKey::new(0x56);
 
 /// 60 % ANSI-ish matrix, 15 units wide. The ISO extra key (0x56) is
 /// spliced in next to left Shift when the active layout defines it.
-/// Full layout: an F-key row (Esc · F1–F12 · PrtSc · Del) on top.
-fn f_row() -> Vec<Key> {
-    let mut r = vec![named(ScanKey::new(0x01), 1.0, "Esc")];
-    let fk = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"];
+/// The full-size keyboard, like a desktop one: an F-key row, the main
+/// block, navigation keys over an arrow block, and a numpad (hideable).
+/// Cut / Copy / Paste sit over the navigation keys.
+fn full_rows(iso: bool, numpad: bool) -> Vec<Vec<Key>> {
+    let n = |s: u16, l: &'static str| named(ScanKey::new(s), 1.0, l);
+    let e = |s: u16, l: &'static str| named(ScanKey::ext(s), 1.0, l);
+    let mut f = vec![n(0x01, "Esc"), gap(1.0)];
     let sc = [0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x57, 0x58];
-    for (l, s) in fk.iter().zip(sc) {
-        r.push(named(ScanKey::new(s), 1.0, l));
+    let fk = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"];
+    for (i, (s, l)) in sc.iter().zip(fk).enumerate() {
+        if i == 4 || i == 8 {
+            f.push(gap(0.5));
+        }
+        f.push(n(*s, l));
     }
-    r.push(named(ScanKey::ext(0x37), 1.0, "PrtSc"));
-    r.push(named(ScanKey::ext(0x53), 1.0, "Del"));
-    r
+    let [r0, r2, r3, r4, _] = rows(iso);
+    // The main block's number row has ` where the compact one has Esc.
+    let r1: Vec<Key> = std::iter::once(ch(0x29)).chain(r0.into_iter().skip(1)).collect();
+    let bottom = vec![
+        modk(ScanKey::new(0x1D), 1.25, Mod::Ctrl, "Ctrl"),
+        modk(ScanKey::ext(0x5B), 1.25, Mod::Win, "Win"),
+        modk(ScanKey::new(0x38), 1.25, Mod::Alt, "Alt"),
+        named(ScanKey::new(0x39), 6.25, ""),
+        modk(ScanKey::ext(0x38), 1.25, Mod::AltGr, "AltGr"),
+        modk(ScanKey::ext(0x5C), 1.25, Mod::Win, "Win"),
+        named(ScanKey::ext(0x5D), 1.25, "Menu"),
+        modk(ScanKey::ext(0x1D), 1.25, Mod::Ctrl, "Ctrl"),
+    ];
+    let nav: [Vec<Key>; 6] = [
+        vec![chord(0x2D, "Cut"), chord(0x2E, "Copy"), chord(0x2F, "Paste")],
+        vec![e(0x52, "Ins"), e(0x47, "Home"), e(0x49, "PgUp")],
+        vec![e(0x53, "Del"), e(0x4F, "End"), e(0x51, "PgDn")],
+        vec![gap(3.0)],
+        vec![gap(1.0), e(0x48, "↑"), gap(1.0)],
+        vec![e(0x4B, "←"), e(0x50, "↓"), e(0x4D, "→")],
+    ];
+    let pad: [Vec<Key>; 6] = [
+        vec![e(0x37, "PrtSc"), n(0x46, "ScrLk"), gap(2.0)],
+        vec![e(0x45, "Num"), e(0x35, "/"), n(0x37, "*"), n(0x4A, "-")],
+        vec![n(0x47, "7"), n(0x48, "8"), n(0x49, "9"), tall(ScanKey::new(0x4E), "+")],
+        vec![n(0x4B, "4"), n(0x4C, "5"), n(0x4D, "6"), gap(1.0)],
+        vec![n(0x4F, "1"), n(0x50, "2"), n(0x51, "3"), tall(ScanKey::ext(0x1C), "⏎")],
+        vec![named(ScanKey::new(0x52), 2.0, "0"), n(0x53, "."), gap(1.0)],
+    ];
+    [f, r1, r2, r3, r4, bottom]
+        .into_iter()
+        .zip(nav)
+        .zip(pad)
+        .map(|((mut row, nav), pad)| {
+            row.push(gap(0.5));
+            row.extend(nav);
+            if numpad {
+                row.push(gap(0.5));
+                row.extend(pad);
+            }
+            row
+        })
+        .collect()
+}
+
+/// Width of the full-size keyboard in key units.
+fn full_units(numpad: bool) -> f32 {
+    if numpad {
+        23.0
+    } else {
+        18.5
+    }
+}
+
+/// The keyboard panel's size for a layout, relative to the compact one
+/// (width, height). Keys keep their size: the full-size keyboard's
+/// panel is wider (and a row taller); minimal shrinks its card instead.
+pub fn panel_scale(layout: KbLayout, numpad: bool) -> (f32, f32) {
+    if layout != KbLayout::Full {
+        return (1.0, 1.0);
+    }
+    // Compact panel: 1024 x 400 points, 15 units of (1024 - 32) / 15 points
+    // across, five rows in 400 - 74 points (see `frame`).
+    let unit = (1024.0 - 32.0) / 15.0;
+    let row = (400.0 - 74.0) / 5.0;
+    ((full_units(numpad) * unit + 32.0) / 1024.0, (400.0 + row) / 400.0)
 }
 
 /// Keyboard size (bar toggle cycles Compact → Full → Minimal).
@@ -75,7 +161,7 @@ fn f_row() -> Vec<Key> {
 pub enum KbLayout {
     #[default]
     Compact,
-    /// Compact plus an F-key row.
+    /// Full size: F-keys, navigation and arrow blocks, numpad.
     Full,
     /// 12 units wide: numbers, letters, Shift, space, Enter, ⌫, ← →.
     Minimal,
@@ -182,10 +268,10 @@ fn fav_layout(area: egui::Rect, n: usize, max: usize) -> FavLayout {
     }
 }
 
-fn rows_for(iso: bool, layout: KbLayout) -> Vec<Vec<Key>> {
+fn rows_for(iso: bool, layout: KbLayout, numpad: bool) -> Vec<Vec<Key>> {
     match layout {
         KbLayout::Minimal => minimal_rows().into_iter().collect(),
-        KbLayout::Full => std::iter::once(f_row()).chain(rows(iso)).collect(),
+        KbLayout::Full => full_rows(iso, numpad),
         KbLayout::Compact => rows(iso).into_iter().collect(),
     }
 }
@@ -213,7 +299,7 @@ fn minimal_rows() -> [Vec<Key>; 5] {
 fn rows(iso: bool) -> [Vec<Key>; 5] {
     let mut r3 = vec![modk(ScanKey::new(0x2A), if iso { 1.25 } else { 2.25 }, Mod::Shift, "Shift")];
     if iso {
-        r3.push(Key { k: ISO_KEY, w: 1.0, kind: Kind::Char });
+        r3.push(ch(ISO_KEY.scan));
     }
     r3.extend((0x2C..=0x35).map(ch));
     r3.push(modk(ScanKey::new(0x36), 2.75, Mod::Shift, "Shift"));
@@ -224,7 +310,7 @@ fn rows(iso: bool) -> [Vec<Key>; 5] {
             .collect(),
         std::iter::once(named(ScanKey::new(0x0F), 1.5, "Tab"))
             .chain((0x10..=0x1B).map(ch))
-            .chain(std::iter::once(Key { k: ScanKey::new(0x2B), w: 1.5, kind: Kind::Char }))
+            .chain(std::iter::once(Key { w: 1.5, ..ch(0x2B) }))
             .collect(),
         std::iter::once(named(ScanKey::new(0x3A), 1.75, "Caps"))
             .chain((0x1E..=0x28).map(ch))
@@ -340,8 +426,14 @@ pub struct VrKeyboard {
     pub locked_pos: bool,
     /// Opt-in typematic repeat for typing. Off = real hold (games).
     pub auto_repeat: bool,
-    /// Compact / Full (F-key row) / Minimal.
+    /// Compact / Full / Minimal.
     pub layout: KbLayout,
+    /// Full layout without its numpad (a narrower panel).
+    pub hide_numpad: bool,
+    /// Per hand: a modifier the trigger is still holding, and whether the
+    /// other hand typed while it was held (then letting go releases it:
+    /// hold Alt with one hand, tap Tab with the other).
+    mod_hold: [Option<(ScanKey, bool)>; 2],
     /// Labels under the *opposite* Shift state — drawn small in the
     /// key's corner as the secondary legend.
     alt_labels: HashMap<ScanKey, String>,
@@ -461,7 +553,7 @@ impl VrKeyboard {
         self.labels.clear();
         self.alt_labels.clear();
         let alt = LabelMods { shift: !mods.shift, ..mods };
-        for row in rows(self.iso) {
+        for row in rows(self.iso).into_iter().chain(std::iter::once(vec![ch(0x29)])) {
             for k in row.into_iter().filter(|k| k.kind == Kind::Char) {
                 if let Some(l) = physical::key_label(k.k, mods, hkl) {
                     self.labels.insert(k.k, l);
@@ -476,8 +568,9 @@ impl VrKeyboard {
     /// Release every sticky (not locked) modifier — called when a normal
     /// key is released.
     fn release_sticky(&mut self) {
+        let held: Vec<ScanKey> = self.mod_hold.iter().flatten().map(|h| h.0).collect();
         for (k, (_, s)) in self.mods.iter_mut() {
-            if s.down && !s.locked {
+            if s.down && !s.locked && !held.contains(k) {
                 if s.os {
                     let _ = physical::send_scan(*k, false);
                     s.os = false;
@@ -551,6 +644,14 @@ impl VrKeyboard {
             (_, 0x4D, true) => key(egui::Key::ArrowRight),
             (_, 0x48, true) => key(egui::Key::ArrowUp),
             (_, 0x50, true) => key(egui::Key::ArrowDown),
+            (_, 0x47, true) => key(egui::Key::Home),
+            (_, 0x4F, true) => key(egui::Key::End),
+            (_, 0x49, true) => key(egui::Key::PageUp),
+            (_, 0x51, true) => key(egui::Key::PageDown),
+            (_, 0x53, true) => key(egui::Key::Delete),
+            (_, 0x52, true) => key(egui::Key::Insert),
+            (_, 0x1C, true) => key(egui::Key::Enter),
+            (Kind::Named(l), ..) if l.len() == 1 && "0123456789/*-+.".contains(l) => vec![egui::Event::Text(l.to_string())],
             _ => Vec::new(),
         }
     }
@@ -580,14 +681,18 @@ impl VrKeyboard {
         // minimal card is just narrower (the rest of the panel is
         // transparent and lets the laser through).
         let full_card = screen.shrink(4.0);
-        let unit = (full_card.width() - 24.0) / 15.0;
-        let card = egui::Rect::from_center_size(full_card.center(), egui::vec2(unit * self.layout.units() + 24.0, full_card.height()));
+        let numpad = !self.hide_numpad;
+        let span = if self.layout == KbLayout::Full { full_units(numpad) } else { 15.0 };
+        let unit = (full_card.width() - 24.0) / span;
+        let units = if self.layout == KbLayout::Full { span } else { self.layout.units() };
+        let card = egui::Rect::from_center_size(full_card.center(), egui::vec2(unit * units + 24.0, full_card.height()));
         theme::surface(&painter, card.shrink(6.0), 22.0);
         let bar = egui::Rect::from_min_size(card.min + egui::vec2(16.0, 6.0), egui::vec2(card.width() - 32.0, TOP_BAR));
         // Bar buttons, right to left; the minimal bar drops Copy / Paste /
         // repeat. `Rect::NOTHING` = not shown (never hit).
         let minimal = self.layout == KbLayout::Minimal;
         let mut right = bar.right();
+        let full = self.layout == KbLayout::Full;
         let mut place = |w: f32, shown: bool| {
             if !shown {
                 return egui::Rect::NOTHING;
@@ -602,8 +707,10 @@ impl VrKeyboard {
         let fav_r = place(44.0, true);
         let repeat_r = place(100.0, !minimal);
         let vrc_r = place(84.0, true);
-        let paste_r = place(62.0, !minimal);
-        let copy_r = place(62.0, !minimal);
+        // Full has Cut / Copy / Paste keys, and a numpad switch here instead.
+        let paste_r = place(62.0, !minimal && !full);
+        let copy_r = place(62.0, !minimal && !full);
+        let numpad_r = place(92.0, full);
         let size_r = place(84.0, true);
         let lang_r = place(72.0, self.multi_layout);
         // Bar text never runs under the buttons.
@@ -634,7 +741,7 @@ impl VrKeyboard {
         }
 
         let area = egui::Rect::from_min_max(egui::pos2(card.left() + 12.0, bar.bottom() + 4.0), card.max - egui::vec2(12.0, 12.0));
-        let all_rows = rows_for(self.iso, self.layout);
+        let all_rows = rows_for(self.iso, self.layout, numpad);
         let row_h = area.height() / all_rows.len() as f32;
         let gap = (unit * 0.08).max(3.0);
 
@@ -644,8 +751,10 @@ impl VrKeyboard {
         for (r, row) in all_rows.iter().enumerate().filter(|_| !self.fav_open) {
             let mut x = area.left();
             for k in row {
-                let rect = egui::Rect::from_min_size(egui::pos2(x, area.top() + r as f32 * row_h), egui::vec2(k.w * unit, row_h)).shrink(gap / 2.0);
-                keys.push((rect, *k));
+                if k.kind != Kind::Gap {
+                    let rect = egui::Rect::from_min_size(egui::pos2(x, area.top() + r as f32 * row_h), egui::vec2(k.w * unit, k.h * row_h)).shrink(gap / 2.0);
+                    keys.push((rect, *k));
+                }
                 x += k.w * unit;
             }
         }
@@ -698,6 +807,11 @@ impl VrKeyboard {
                     }
                     continue;
                 }
+                if numpad_r.contains(p) {
+                    self.hide_numpad = !self.hide_numpad;
+                    out.haptic.push(hand);
+                    continue;
+                }
                 if repeat_r.contains(p) {
                     self.auto_repeat = !self.auto_repeat;
                     out.haptic.push(hand);
@@ -721,22 +835,8 @@ impl VrKeyboard {
                     continue;
                 }
                 if copy_r.contains(p) || paste_r.contains(p) {
-                    // Ctrl+C / Ctrl+V as real chords (or egui copy when
-                    // typing into RSOverlay itself).
                     out.haptic.push(hand);
-                    let v = paste_r.contains(p);
-                    if internal {
-                        if !v {
-                            out.text.push(egui::Event::Copy);
-                        }
-                    } else {
-                        let key = ScanKey::new(if v { 0x2F } else { 0x2E });
-                        let ctrl = ScanKey::new(0x1D);
-                        let _ = physical::send_scan(ctrl, true);
-                        let _ = physical::send_scan(key, true);
-                        let _ = physical::send_scan(key, false);
-                        let _ = physical::send_scan(ctrl, false);
-                    }
+                    ctrl_chord(if paste_r.contains(p) { 0x2F } else { 0x2E }, internal, &mut out.text);
                     continue;
                 }
                 if let Some(k) = key_at(p) {
@@ -747,8 +847,22 @@ impl VrKeyboard {
                     if k.k == BACKSPACE {
                         self.bs_hold[s] = Some((time, 1));
                     }
+                    // The other hand typing while a modifier is held.
+                    if !matches!(k.kind, Kind::Mod(..)) {
+                        if let Some(h) = self.mod_hold[1 - s].as_mut() {
+                            h.1 = true;
+                        }
+                    }
                     match k.kind {
-                        Kind::Mod(m, _) => self.press_mod(k.k, m, time, internal || self.vrchat),
+                        Kind::Mod(m, _) => {
+                            self.press_mod(k.k, m, time, internal || self.vrchat);
+                            let down = self.mods.get(&k.k).is_some_and(|(_, st)| st.down && !st.locked);
+                            self.mod_hold[s] = down.then_some((k.k, false));
+                        }
+                        Kind::Chord(scan, _) => {
+                            ctrl_chord(scan, internal, &mut out.text);
+                            self.release_sticky();
+                        }
                         _ if self.vrchat => {
                             // Compose a chatbox message locally.
                             match (k.kind, k.k.scan) {
@@ -782,6 +896,16 @@ impl VrKeyboard {
                     }
                 }
             } else if !now && was {
+                // A modifier held while the other hand typed: let it go now.
+                if let Some((mk, true)) = self.mod_hold[s].take() {
+                    if let Some((_, st)) = self.mods.get_mut(&mk) {
+                        if st.os {
+                            let _ = physical::send_scan(mk, false);
+                        }
+                        *st = ModState::default();
+                    }
+                    self.label_at = f64::NEG_INFINITY;
+                }
                 if let Some((k, _, _)) = self.held[s].take() {
                     let _ = physical::send_scan(k, false);
                     self.release_sticky();
@@ -870,10 +994,14 @@ impl VrKeyboard {
             let em = row_h.min(unit);
             let (text, size) = match k.kind {
                 Kind::Char => (self.labels.get(&k.k).cloned().unwrap_or_default(), em * 0.42),
-                Kind::Named(l) | Kind::Mod(_, l) => (l.to_string(), em * 0.27),
+                // Numpad digits and signs read like the main ones.
+                Kind::Named(l) if l.chars().count() == 1 && !l.starts_with(|c: char| "←→↑↓⏎⌫".contains(c)) => (l.to_string(), em * 0.38),
+                Kind::Named(l) | Kind::Mod(_, l) | Kind::Chord(_, l) => (l.to_string(), em * 0.27),
+                Kind::Gap => continue,
             };
+            let num_on = k.k == ScanKey::ext(0x45) && physical::num_lock_on();
             let caps_on = k.k == ScanKey::new(0x3A) && physical::caps_lock_on();
-            let color = if caps_on { accent } else { theme::FG_PRIMARY };
+            let color = if caps_on || num_on { accent } else { theme::FG_PRIMARY };
             // Secondary legend (the other Shift state), small, top-right —
             // skipped for letters, whose shifted form is just the capital.
             if k.kind == Kind::Char {
@@ -896,7 +1024,7 @@ impl VrKeyboard {
             self.draw_favs(&painter, &favs, &hovered, accent);
         }
         // Bar buttons — vector-drawn so they never depend on font coverage.
-        for (r, on) in [(fav_r, self.fav_open), (lock_r, self.locked_pos), (close_r, false), (repeat_r, self.auto_repeat), (vrc_r, self.vrchat), (copy_r, false), (paste_r, false), (size_r, self.layout != KbLayout::Compact)] {
+        for (r, on) in [(fav_r, self.fav_open), (lock_r, self.locked_pos), (close_r, false), (repeat_r, self.auto_repeat), (vrc_r, self.vrchat), (copy_r, false), (paste_r, false), (size_r, self.layout != KbLayout::Compact), (numpad_r, numpad)] {
             if !r.is_positive() {
                 continue;
             }
@@ -925,7 +1053,7 @@ impl VrKeyboard {
         crate::icons::paint(&painter, star, egui::Rect::from_center_size(fav_r.center(), egui::vec2(22.0, 22.0)), if self.fav_open { accent } else { theme::FG_PRIMARY });
         draw_lock(&painter, lock_r.center(), self.locked_pos, if self.locked_pos { egui::Stroke::new(2.0_f32, accent) } else { stroke });
         draw_close(&painter, close_r.center(), stroke);
-        for (r, t, on) in [(vrc_r, "VRChat", self.vrchat), (copy_r, "Copy", false), (paste_r, "Paste", false), (size_r, self.layout.label(), self.layout != KbLayout::Compact)] {
+        for (r, t, on) in [(vrc_r, "VRChat", self.vrchat), (copy_r, "Copy", false), (paste_r, "Paste", false), (size_r, self.layout.label(), self.layout != KbLayout::Compact), (numpad_r, "Numpad", numpad)] {
             if !r.is_positive() {
                 continue;
             }
@@ -987,7 +1115,26 @@ impl VrKeyboard {
             *s = ModState::default();
         }
         self.latched = [false; 2];
+        self.mod_hold = [None; 2];
     }
+}
+
+/// Ctrl + `scan` (X / C / V) as one real chord, or egui's cut / copy when
+/// typing into RSOverlay itself.
+fn ctrl_chord(scan: u16, internal: bool, text: &mut Vec<egui::Event>) {
+    if internal {
+        match scan {
+            0x2D => text.push(egui::Event::Cut),
+            0x2E => text.push(egui::Event::Copy),
+            _ => {}
+        }
+        return;
+    }
+    let (ctrl, key) = (ScanKey::new(0x1D), ScanKey::new(scan));
+    let _ = physical::send_scan(ctrl, true);
+    let _ = physical::send_scan(key, true);
+    let _ = physical::send_scan(key, false);
+    let _ = physical::send_scan(ctrl, false);
 }
 
 /// Padlock (Tabler lock / lock-open), tinted with the stroke colour.
@@ -1079,12 +1226,56 @@ mod tests {
         }
     }
 
+    /// Every row of the full-size keyboard spans the panel, with or
+    /// without the numpad; no key is there twice; tall keys sit over a gap.
     #[test]
-    fn full_layout_adds_a_fifteen_unit_f_row() {
-        let r = rows_for(false, KbLayout::Full);
-        assert_eq!(r.len(), 6);
-        assert!((r[0].iter().map(|k| k.w).sum::<f32>() - 15.0).abs() < 1e-4);
-        assert_eq!(rows_for(false, KbLayout::Compact).len(), 5);
+    fn full_size_rows_fill_the_width_with_unique_keys() {
+        for iso in [false, true] {
+            for numpad in [true, false] {
+                let r = rows_for(iso, KbLayout::Full, numpad);
+                assert_eq!(r.len(), 6);
+                for (i, row) in r.iter().enumerate() {
+                    let w: f32 = row.iter().map(|k| k.w).sum();
+                    assert!((w - full_units(numpad)).abs() < 1e-4, "row {i} iso={iso} numpad={numpad} is {w} units");
+                }
+                let keys: Vec<ScanKey> = r.iter().flatten().filter(|k| k.kind != Kind::Gap).map(|k| k.k).collect();
+                let mut dedup = keys.clone();
+                dedup.sort_by_key(|k| (k.scan, k.ext));
+                dedup.dedup();
+                assert_eq!(keys.len(), dedup.len(), "iso={iso} numpad={numpad}");
+                // A 2-row key leaves a gap at its x in the row below.
+                for (ri, row) in r.iter().enumerate() {
+                    let mut x = 0.0f32;
+                    for k in row {
+                        if k.h > 1.0 {
+                            let mut bx = 0.0;
+                            let below = r[ri + 1].iter().find(|b| {
+                                let hit = (bx - x).abs() < 1e-4;
+                                bx += b.w;
+                                hit
+                            });
+                            assert!(below.is_some_and(|b| b.kind == Kind::Gap), "under {:?}", k.kind);
+                        }
+                        x += k.w;
+                    }
+                }
+            }
+        }
+        assert_eq!(rows_for(false, KbLayout::Compact, true).len(), 5);
+    }
+
+    #[test]
+    fn the_full_panel_keeps_keys_their_compact_size() {
+        assert_eq!(panel_scale(KbLayout::Compact, true), (1.0, 1.0));
+        assert_eq!(panel_scale(KbLayout::Minimal, false), (1.0, 1.0));
+        let (w, h) = panel_scale(KbLayout::Full, true);
+        let (w2, _) = panel_scale(KbLayout::Full, false);
+        // Unit width in points stays (1024 - 32) / 15 on the wider panel.
+        let unit = |w: f32, units: f32| (1024.0 * w - 32.0) / units;
+        assert!((unit(w, 23.0) - 992.0 / 15.0).abs() < 1e-3);
+        assert!((unit(w2, 18.5) - 992.0 / 15.0).abs() < 1e-3);
+        // A sixth row: same row height as the compact five.
+        assert!(((400.0 * h - 74.0) / 6.0 - 326.0 / 5.0).abs() < 1e-3);
     }
 
     #[test]

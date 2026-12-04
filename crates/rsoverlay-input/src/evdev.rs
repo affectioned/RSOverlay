@@ -242,6 +242,7 @@ pub fn scan_key(scan: u16, ext: bool) -> Option<u16> {
         0x35 => 98,  // keypad /
         0x37 => 99,  // Print Screen (KEY_SYSRQ)
         0x38 => KEY_RIGHTALT, // AltGr
+        0x45 => 69,  // Num Lock (extended in Windows' scan codes)
         0x47 => KEY_HOME,
         0x48 => KEY_UP,
         0x49 => 104, // Page Up

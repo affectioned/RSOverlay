@@ -114,6 +114,9 @@ enum Preset {
     WristSession,
     /// Keyboard close-up with the favourites list open (not in `ALL`).
     KeyboardFavs,
+    /// The full-size keyboard close-up, with / without its numpad (not in `ALL`).
+    KeyboardFull,
+    KeyboardFullNoPad,
     /// Dashboard Audio page: volume + the device pickers (not in `ALL`).
     Audio,
     AudioOutputs,
@@ -146,6 +149,8 @@ impl Preset {
             "wrist-muted" => Self::WristMuted,
             "wrist-session" => Self::WristSession,
             "keyboard-favs" => Self::KeyboardFavs,
+            "keyboard-full" => Self::KeyboardFull,
+            "keyboard-full-nopad" => Self::KeyboardFullNoPad,
             "audio" => Self::Audio,
             "audio-outputs" => Self::AudioOutputs,
             "crop" => Self::Crop,
@@ -173,6 +178,8 @@ impl Preset {
             Self::WristMuted => "wrist-muted",
             Self::WristSession => "wrist-session",
             Self::KeyboardFavs => "keyboard-favs",
+            Self::KeyboardFull => "keyboard-full",
+            Self::KeyboardFullNoPad => "keyboard-full-nopad",
             Self::Audio => "audio",
             Self::AudioOutputs => "audio-outputs",
             Self::Crop => "crop",
@@ -197,6 +204,7 @@ impl Preset {
             // Taller (three rows of status chips): look a little lower, step back.
             Self::WristExpanded | Self::WristMuted | Self::WristSession => (-0.42, -0.70, 0.17),
             Self::KeyboardFavs => (0.0, -0.46, -0.55),
+            Self::KeyboardFull | Self::KeyboardFullNoPad => (0.0, -0.46, -0.8),
             Self::Audio | Self::AudioOutputs => (-0.0, -0.16, -0.18),
             Self::Tutorial(2) => (-0.10, -0.45, -0.25),
             Self::Tutorial(_) => (0.08, -0.22, -0.28),
@@ -328,6 +336,14 @@ impl Preset {
             Self::WristExpanded | Self::WristMuted => vec![wrist(true, Vec3::new(-0.15, 1.30, -0.30), Some((0.90, 0.07)))],
             Self::WristSession => vec![wrist(false, Vec3::new(-0.15, 1.30, -0.30), None)],
             Self::KeyboardFavs => vec![keyboard(arc(0.0, 0.48, 1.16), Some((0.56, 0.07)))],
+            Self::KeyboardFull | Self::KeyboardFullNoPad => {
+                // The panel widens (and gains a row) so keys keep their size.
+                let (w, h) = rsoverlay_ui::vrkeyboard::panel_scale(rsoverlay_ui::vrkeyboard::KbLayout::Full, self == Self::KeyboardFull);
+                let mut k = keyboard(arc(0.0, 0.48, 1.16), Some((0.62, 0.62)));
+                k.size = PanelSize { tex: ((KB.tex.0 as f32 * w).round() as u32, (KB.tex.1 as f32 * h).round() as u32), ppp: KB.ppp };
+                k.width_m *= w;
+                vec![k]
+            }
             Self::Audio | Self::AudioOutputs => vec![dash(Page::Audio, 0.0, 0.72, 1.48, None)],
         }
     }
@@ -530,6 +546,10 @@ pub fn run(
     if preset == Preset::WristSession {
         use rsoverlay_ui::wrist::compact as wc;
         dev_view.wrist_compact = rsoverlay_core::config::DEFAULT_WRIST_COMPACT | wc::TURNS | wc::WALKED | wc::FRAMES;
+    }
+    if matches!(preset, Preset::KeyboardFull | Preset::KeyboardFullNoPad) {
+        keyboard.layout = rsoverlay_ui::vrkeyboard::KbLayout::Full;
+        keyboard.hide_numpad = preset == Preset::KeyboardFullNoPad;
     }
     if preset == Preset::KeyboardFavs {
         keyboard.fav_open = true;

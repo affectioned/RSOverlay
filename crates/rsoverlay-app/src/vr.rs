@@ -174,6 +174,18 @@ mod imp {
     const KB_TEX: (u32, u32) = (2048, 800);
     const KB_PPP: f32 = 2.0;
     const KB_WIDTH_M: f32 = 0.75;
+    /// The keyboard panel's texture for a layout: the full-size keyboard
+    /// is wider (keys keep their size).
+    fn kb_shape(k: &rsoverlay_ui::vrkeyboard::VrKeyboard) -> (u32, u32) {
+        let (w, h) = rsoverlay_ui::vrkeyboard::panel_scale(k.layout, !k.hide_numpad);
+        ((KB_TEX.0 as f32 * w).round() as u32, (KB_TEX.1 as f32 * h).round() as u32)
+    }
+    /// Panel width per "compact" width: saved widths (settings, favourites,
+    /// layouts) are compact ones, so a keyboard keeps its key size across
+    /// layouts and older saves.
+    fn kb_factor(base_tex: (u32, u32)) -> f32 {
+        base_tex.0 as f32 / KB_TEX.0 as f32
+    }
     const KB_DISTANCE_M: f32 = 0.45;
     const KB_DROP_M: f32 = -0.40;
     const KB_TILT_DEG: f32 = -40.0;
@@ -1338,12 +1350,15 @@ mod imp {
             keyboard.locked_pos = st.kb_pinned;
             keyboard.auto_repeat = st.kb_auto_repeat;
             keyboard.layout = rsoverlay_ui::vrkeyboard::KbLayout::from_flags(st.kb_full, st.kb_minimal);
+            keyboard.hide_numpad = st.kb_hide_numpad;
+            kb.set_base_tex(&gpu, kb_shape(&keyboard));
+            kb.set_width(&overlay, KB_WIDTH_M * kb_factor(kb.base_tex));
             keyboard.vrchat = st.kb_vrchat;
             if let Some(w) = st.dash_width {
                 dash.set_width(&overlay, w.clamp(DASH_WIDTH_RANGE.0, DASH_WIDTH_RANGE.1));
             }
             if let Some(w) = st.kb_width {
-                kb.set_width(&overlay, w.clamp(KB_WIDTH_RANGE.0, KB_WIDTH_RANGE.1));
+                kb.set_width(&overlay, w.clamp(KB_WIDTH_RANGE.0, KB_WIDTH_RANGE.1) * kb_factor(kb.base_tex));
             }
             dev_view.dash_pinned = st.dash_pinned;
             if st.dash_pinned {
@@ -1955,7 +1970,7 @@ mod imp {
                         let target = (l.0 - d.off.0 * size.0, l.1 - d.off.1 * size.0);
                         let range = match i {
                             1 => DASH_WIDTH_RANGE,
-                            2 => KB_WIDTH_RANGE,
+                            2 => (KB_WIDTH_RANGE.0 * kb_factor(kb.base_tex), KB_WIDTH_RANGE.1 * kb_factor(kb.base_tex)),
                             _ => PANEL_WIDTH,
                         };
                         let new_w = edge_resize_width(d.handle, size, target, range);
@@ -3108,13 +3123,20 @@ mod imp {
                 if kf.close {
                     dev_view.show_keyboard = false;
                 }
+                // Size / numpad toggled on the bar: reshape, same key size.
+                let shape = kb_shape(&keyboard);
+                if shape != kb.base_tex {
+                    let r = shape.0 as f32 / kb.base_tex.0 as f32;
+                    kb.set_base_tex(&gpu, shape);
+                    kb.set_width(&overlay, kb.width_m * r);
+                }
                 match kf.fav {
                     Some(rsoverlay_ui::vrkeyboard::FavAction::Save) => {
                         if let Some(p) = kb_pose {
                             let fav = rsoverlay_core::kbfav::KbFavourite {
                                 name: String::new(),
                                 pose: from_affine(&p).m,
-                                width: kb.width_m,
+                                width: kb.width_m / kb_factor(kb.base_tex),
                                 size: keyboard.layout.into(),
                                 opacity: dev_view.kb_prefs.opacity,
                                 pinned: keyboard.locked_pos,
@@ -3136,16 +3158,19 @@ mod imp {
                     Some(rsoverlay_ui::vrkeyboard::FavAction::Apply(i)) if !grab.as_ref().is_some_and(|g| g.panel == 2) => {
                         if let Some(f) = dev_view.kb_favs.list.get(i) {
                             keyboard.layout = f.size.into();
+                            // Reshape now, so the saved (compact) width scales once.
+                            kb.set_base_tex(&gpu, kb_shape(&keyboard));
+                            let f_width = f.width * kb_factor(kb.base_tex);
                             keyboard.locked_pos = f.pinned;
                             keyboard.auto_repeat = f.auto_repeat;
                             keyboard.vrchat = f.vrchat;
                             dev_view.kb_prefs.opacity = f.opacity.clamp(0.2, 1.0);
                             let to = to_affine(&HmdMatrix34_t { m: f.pose });
                             match kb_pose.filter(|_| !dev_view.reduce_motion) {
-                                Some(from) => kb_glide = Some(crate::vr_logic::Glide { from, to, w0: kb.width_m, w1: f.width, t0: time }),
+                                Some(from) => kb_glide = Some(crate::vr_logic::Glide { from, to, w0: kb.width_m, w1: f_width, t0: time }),
                                 None => {
                                     let _ = overlay.set_transform_absolute(kb.handle, &from_affine(&to));
-                                    kb.set_width(&overlay, f.width);
+                                    kb.set_width(&overlay, f_width);
                                     kb_pose = Some(to);
                                 }
                             }
@@ -3741,7 +3766,7 @@ mod imp {
                 match action {
                     LayoutAction::Dj => dev_view.dj_request = true,
                     LayoutAction::Save(i) => {
-                        let kbp = kb.visible.then_some(kb_pose).flatten().map(|p| (p, kb.width_m));
+                        let kbp = kb.visible.then_some(kb_pose).flatten().map(|p| (p, kb.width_m / kb_factor(kb.base_tex)));
                         let layout = capture_layout(&wins, kbp);
                         info!("layout saved to slot {} ({} panels)", i + 1, layout.panels.len());
                         dev_view.layouts.set(i, Some(layout));
@@ -3843,7 +3868,7 @@ mod imp {
                 if let Some(k) = &layout.keyboard {
                     let p = to_affine(&HmdMatrix34_t { m: k.pose });
                     let _ = overlay.set_transform_absolute(kb.handle, &from_affine(&p));
-                    kb.set_width(&overlay, k.width);
+                    kb.set_width(&overlay, k.width * kb_factor(kb.base_tex));
                     kb_pose = Some(p);
                     dev_view.show_keyboard = true;
                     kb.set_visible(&overlay, true);
@@ -3858,7 +3883,7 @@ mod imp {
             // when it changed (and once more at shutdown).
             if session_pending.is_none() && favorite_pending.is_none() && session_checked.elapsed() >= Duration::from_secs(3) {
                 session_checked = Instant::now();
-                let kbp = kb.visible.then_some(kb_pose).flatten().map(|p| (p, kb.width_m));
+                let kbp = kb.visible.then_some(kb_pose).flatten().map(|p| (p, kb.width_m / kb_factor(kb.base_tex)));
                 let now = capture_layout(&wins, kbp);
                 if !dev_view.layouts.last_session.as_ref().is_some_and(|l| l.same_arrangement(&now)) {
                     dev_view.layouts.last_session = Some(now);
@@ -3885,11 +3910,12 @@ mod imp {
                 kb_auto_repeat: keyboard.auto_repeat,
                 kb_full: keyboard.layout == rsoverlay_ui::vrkeyboard::KbLayout::Full,
                 kb_minimal: keyboard.layout == rsoverlay_ui::vrkeyboard::KbLayout::Minimal,
+                kb_hide_numpad: keyboard.hide_numpad,
                 kb_vrchat: keyboard.vrchat,
                 dash_pinned: dev_view.dash_pinned,
                 dash_pose: dash_pose.filter(|_| dev_view.dash_pinned && dash_rel.is_none()).map(|p| from_affine(&p).m),
                 dash_width: ((dash.width_m - DASH_WIDTH_M).abs() > 1e-3).then_some(dash.width_m),
-                kb_width: ((kb.width_m - KB_WIDTH_M).abs() > 1e-3).then_some(kb.width_m),
+                kb_width: ((kb.width_m / kb_factor(kb.base_tex) - KB_WIDTH_M).abs() > 1e-3).then_some(kb.width_m / kb_factor(kb.base_tex)),
             };
 
             prof.mark("autosave");
@@ -4227,7 +4253,7 @@ mod imp {
         // Hold to talk / hold to mute: the mic goes back to how it was.
         dev_view.mic_shutdown();
         if session_pending.is_none() && favorite_pending.is_none() {
-            let kbp = kb.visible.then_some(kb_pose).flatten().map(|p| (p, kb.width_m));
+            let kbp = kb.visible.then_some(kb_pose).flatten().map(|p| (p, kb.width_m / kb_factor(kb.base_tex)));
             dev_view.layouts.last_session = Some(capture_layout(&wins, kbp));
             if let Err(e) = dev_view.layouts.save(&layouts_path) {
                 warn!("saving session: {e:#}");

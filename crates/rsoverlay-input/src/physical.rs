@@ -186,6 +186,10 @@ mod imp {
         unsafe { GetKeyState(0x14) & 1 != 0 }
     }
 
+    pub fn num_lock_on() -> bool {
+        unsafe { GetKeyState(0x90) & 1 != 0 }
+    }
+
     pub fn key_label(k: ScanKey, m: LabelMods, hkl: isize) -> Option<String> {
         unsafe {
             let hkl = HKL(hkl);
@@ -247,6 +251,10 @@ mod imp {
     }
     pub fn caps_lock_on() -> bool {
         crate::uinput::caps_lock_on()
+    }
+    /// Not tracked on Linux (the desktop owns the LED state).
+    pub fn num_lock_on() -> bool {
+        false
     }
     /// The keys are typed through a US layout, so that is what they say.
     pub fn key_label(k: ScanKey, m: LabelMods, _hkl: isize) -> Option<String> {
@@ -310,6 +318,10 @@ pub fn layout_name(hkl: isize) -> String {
 
 pub fn caps_lock_on() -> bool {
     imp::caps_lock_on()
+}
+
+pub fn num_lock_on() -> bool {
+    imp::num_lock_on()
 }
 
 /// What this key produces under `mods` in layout `hkl`, if printable.

@@ -1689,6 +1689,7 @@ mod config_roundtrip_tests {
             kb_auto_repeat: true,
             kb_full: true,
             kb_minimal: true,
+            kb_hide_numpad: true,
             kb_vrchat: true,
             dash_pinned: true,
             dash_pose: Some([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 1.5], [0.0, 0.0, 1.0, -0.8]]),

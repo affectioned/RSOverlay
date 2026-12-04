@@ -336,6 +336,9 @@ pub struct VrState {
     pub kb_full: bool,
     /// Minimal keyboard (wins over `kb_full`).
     pub kb_minimal: bool,
+    /// Full keyboard without its numpad.
+    #[serde(default)]
+    pub kb_hide_numpad: bool,
     pub kb_vrchat: bool,
     /// Dashboard pinned: it reopens where it was left (this pose, world,
     /// row-major 3x4) instead of in front of you.
