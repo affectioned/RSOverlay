@@ -257,8 +257,9 @@ pub fn check(prereleases: bool) -> anyhow::Result<Option<Release>> {
     Ok(newest_from_json(&String::from_utf8(body)?, CURRENT, prereleases))
 }
 
-/// Largest exe we'll download.
-const MAX_EXE: usize = 64 << 20;
+/// Largest exe we'll download. The Windows exe passed 64 MB with
+/// voice typing on the GPU (beta.10, ~71 MB): leave lots of room.
+const MAX_EXE: usize = 256 << 20;
 
 /// Download `r`'s exe, reporting (bytes so far, total if known), and
 /// check it against the release's SHA-256 file. Returns the verified

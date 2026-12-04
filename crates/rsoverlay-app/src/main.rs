@@ -344,7 +344,9 @@ fn attach_console() -> bool {
 /// is one. Panics are logged too, so testers can attach the file.
 fn init_logging(console: bool) {
     use tracing_subscriber::fmt::writer::MakeWriterExt;
-    let filter = || EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // wgpu prints whole generated shaders at info, and a multi-line
+    // capabilities dump when the GPU lacks a WebGPU nicety we don't use.
+    let filter = || EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,wgpu_core=error,wgpu_hal=warn,naga=warn"));
     let dir = rsoverlay_core::config::logs_dir();
     // Renders / previews (docs, tests) get their own log, so they never
     // rotate away a running VR session's log.

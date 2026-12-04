@@ -33,7 +33,7 @@ mod imp {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     use tokio::runtime::Handle;
-    use tracing::{info, warn};
+    use tracing::{debug, info, warn};
 
     /// RSO_PROFILE=1: per-section loop timing, logged every 10 s. Off, `mark`
     /// is one branch.
@@ -1423,6 +1423,7 @@ mod imp {
         let mut steady = [RayStabilizer::default(); 2];
         // The PC mouse: yields laser hover while you use it.
         let mut mouse_owner = MouseYield::default();
+        let mut mouse_yield_logged = f64::NEG_INFINITY;
         let mut drawn_pose_logged = false;
         let mut predict_ema = 0.0f32;
         let mut kb_hover_logged: Option<String> = None;
@@ -1583,7 +1584,12 @@ mod imp {
             let raw_predict = system.as_ref().map_or(0.0, |s| s.seconds_to_photons());
             predict_ema = if predict_ema == 0.0 { raw_predict } else { predict_ema * 0.95 + raw_predict * 0.05 };
             let predict = predict_ema;
-            mouse_owner.observe(rsoverlay_capture::window::cursor_pos(), time);
+            if let Some(p) = mouse_owner.observe(rsoverlay_capture::window::cursor_pos(), time) {
+                if time - mouse_yield_logged >= 10.0 {
+                    info!("mouse moved to {p:?} without the laser: hover leaves it alone for {MOUSE_YIELD_S} s");
+                    mouse_yield_logged = time;
+                }
+            }
             // Before any pose is read: the room pause changes what they mean.
             if let Some(r) = room_pause.as_mut() {
                 r.poll(&overlay);
@@ -1844,7 +1850,7 @@ mod imp {
                 if pressed && !prev_trig[s] {
                     if let Some((2, uv, d)) = best {
                         let p = LaserInput::uv_to_points(uv, kb.points);
-                        info!("keyboard press {:?}: uv ({:.3},{:.3}) d {d:.3} → ({:.0},{:.0}) pt of {:.0}x{:.0}", c.hand, uv[0], uv[1], p.x, p.y, kb.points.x, kb.points.y);
+                        debug!("keyboard press {:?}: uv ({:.3},{:.3}) d {d:.3} → ({:.0},{:.0}) pt of {:.0}x{:.0}", c.hand, uv[0], uv[1], p.x, p.y, kb.points.x, kb.points.y);
                     }
                 }
                 prev_trig[s] = pressed;
@@ -1885,7 +1891,7 @@ mod imp {
                         }
                         _ => String::new(),
                     };
-                    info!(
+                    debug!(
                         "laser {:?} → {name} (wrist shown {} fade {:.2}; dashboard shown {} fade {:.2}){geo}",
                         c.hand, wrist.visible, wrist.fade, dash.visible, dash.fade
                     );
@@ -2664,7 +2670,7 @@ mod imp {
             meas.5 += 1;
             if time - meas_at >= 10.0 {
                 if meas.2 > 0 {
-                    info!(
+                    debug!(
                         "laser measure: ring vs hit ~{:.1} mm avg, {:.1} mm max over {} samples; loop {:.2} ms avg, {:.1} ms max; work {:.2} ms avg, {:.1} max; sleep {:.2} ms avg; {} of {} frames missed a vsync; measuring cost {:.3} ms/frame",
                         meas.0 / meas.2 as f32, meas.1, meas.2, meas.3 / meas.5.max(1) as f32, meas.4,
                         meas_work.0 / meas.5.max(1) as f32, meas_work.1, meas_work.2 / meas.5.max(1) as f32, meas_work.3, meas.5,
@@ -2732,7 +2738,7 @@ mod imp {
             // being resized.
             for w in &mut wins {
                 let Some(h) = w.shown_handle() else { continue };
-                let want = if w.crop_edit || w.crop.is_full() {
+                let want = if w.crop_edit {
                     WIN_TEX.1
                 } else {
                     crop_panel_tex_h(h.width as f32 / h.height.max(1) as f32, WIN_TEX.0, WIN_TEX.1, w.panel.base_ppp * w.panel.scale, window_panel::TOOLBAR_H + 6.0)
@@ -3076,7 +3082,7 @@ mod imp {
                 let hov = Some(hov.join(" "));
                 if hov != kb_hover_logged {
                     let detail: Vec<String> = kf.hovered.iter().map(|(h, k, p)| format!("{h:?} on {k:?} at ({:.0},{:.0})", p.x, p.y)).collect();
-                    info!("keyboard hover: {}", if detail.is_empty() { "none".to_string() } else { detail.join("; ") });
+                    debug!("keyboard hover: {}", if detail.is_empty() { "none".to_string() } else { detail.join("; ") });
                     kb_hover_logged = hov;
                 }
                 kb_haptics = kf.haptic;

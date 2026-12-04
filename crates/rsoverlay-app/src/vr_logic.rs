@@ -379,27 +379,42 @@ pub(crate) const MOUSE_YIELD_S: f64 = 2.0;
 /// far (screen px), so hand tremor doesn't keep grabbing it.
 pub(crate) const MOUSE_DEADBAND_PX: i32 = 4;
 
+/// Our own moves stay "ours" this long: Windows moves the cursor a
+/// little after SendInput, later still when the PC is busy.
+const MOUSE_OURS_S: f64 = 0.5;
+
 /// Who owns the real mouse: notices when it moved without us (you, on
 /// the PC mouse) and yields hover moves for [`MOUSE_YIELD_S`].
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct MouseYield {
+    /// Where the cursor was at the last look.
     prev: Option<(i32, i32)>,
-    expected: Option<(i32, i32)>,
+    /// Where we recently sent it, and when (a small ring).
+    sent: [Option<((i32, i32), f64)>; 8],
+    next: usize,
+    now: f64,
     yield_until: f64,
 }
 
 impl MouseYield {
     /// Once per frame, before any laser moves, with the real cursor
-    /// position (screen px; None if unknown / hidden).
-    pub fn observe(&mut self, actual: Option<(i32, i32)>, now: f64) {
+    /// position (screen px; None if unknown / hidden). `Some(position)`
+    /// when this look made the laser yield.
+    pub fn observe(&mut self, actual: Option<(i32, i32)>, now: f64) -> Option<(i32, i32)> {
+        self.now = now;
         let far = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs() > 2 || (a.1 - b.1).abs() > 2;
+        let mut yielded = None;
         if let (Some(a), Some(p)) = (actual, self.prev) {
-            if far(a, p) && self.expected.is_none_or(|e| far(a, e)) {
+            // Still where it was (our move not applied yet), or at one of
+            // our recent targets: not you.
+            let ours = self.sent.iter().flatten().any(|&(s, t)| now - t <= MOUSE_OURS_S && !far(a, s));
+            if far(a, p) && !ours {
                 self.yield_until = now + MOUSE_YIELD_S;
+                yielded = Some(a);
             }
         }
         self.prev = actual.or(self.prev);
-        self.expected = None;
+        yielded
     }
 
     /// May a laser *hover* move the real mouse now?
@@ -409,8 +424,8 @@ impl MouseYield {
 
     /// We moved the real mouse to `p` (screen px) this frame.
     pub fn moved(&mut self, p: (i32, i32)) {
-        self.expected = Some(p);
-        self.prev = Some(p);
+        self.sent[self.next] = Some((p, self.now));
+        self.next = (self.next + 1) % self.sent.len();
     }
 }
 
@@ -941,10 +956,10 @@ pub(crate) const CROP_MAX_ASPECT: f32 = 12.0;
 
 /// Texture height of a window panel showing a `aspect` (w/h) capture:
 /// the content box (panel width x this height minus the toolbar strip)
-/// takes the capture's shape, so a wide crop has no empty band between
-/// it and its toolbar. `full_h` is the ordinary panel's height, never
-/// exceeded: shapes at or below the ordinary content box's aspect (and
-/// every uncropped window) keep the ordinary panel. `ppp`: texels per
+/// takes the capture's shape, so a wide window or crop has no empty band
+/// between it and its toolbar. `full_h` is the ordinary panel's height,
+/// never exceeded: shapes at or below the ordinary content box's aspect
+/// keep the ordinary panel. `ppp`: texels per
 /// point at the base size, `toolbar_pts`: the toolbar strip with its gap.
 pub(crate) fn crop_panel_tex_h(aspect: f32, width: u32, full_h: u32, ppp: f32, toolbar_pts: f32) -> u32 {
     let a = if aspect.is_finite() { aspect.clamp(0.01, CROP_MAX_ASPECT) } else { 1.0 };
@@ -1728,6 +1743,26 @@ mod sim {
         // Hidden cursor (unknown): no false alarm.
         m.observe(None, 5.0);
         assert!(m.may_hover(5.0));
+    }
+
+    /// Tester (busy PC): the mouse sometimes stopped following the laser
+    /// for a couple of seconds. Windows applies SendInput a frame or two
+    /// late, so the next look still saw the old spot, or an earlier target.
+    #[test]
+    fn a_late_cursor_is_not_mistaken_for_the_pc_mouse() {
+        let mut m = MouseYield::default();
+        m.observe(Some((100, 100)), 0.0);
+        m.moved((140, 100));
+        // Not applied yet: still at the old spot.
+        assert_eq!(m.observe(Some((100, 100)), 0.011), None);
+        m.moved((180, 100));
+        // Windows catches up with the first move, then the second.
+        assert_eq!(m.observe(Some((140, 100)), 0.022), None);
+        assert_eq!(m.observe(Some((180, 100)), 0.033), None);
+        assert!(m.may_hover(0.033));
+        // Long after, a jump to an old target is you again.
+        assert_eq!(m.observe(Some((140, 100)), 2.0), Some((140, 100)));
+        assert!(!m.may_hover(2.0));
     }
 
     #[test]
