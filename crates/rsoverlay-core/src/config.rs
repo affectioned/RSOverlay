@@ -620,6 +620,10 @@ pub struct Appearance {
     /// Accent color stored as `#rrggbb` hex. Falls back to the rose
     /// default if missing or malformed.
     pub accent_hex: String,
+    /// Colour theme for every panel: "system" (default: follows the OS,
+    /// dark → AMOLED, light → Light), "amoled", "dark" or "light";
+    /// anything else reads as system.
+    pub theme: String,
     pub show_mirror: bool,
     pub show_media: bool,
     pub show_chat: bool,
@@ -668,6 +672,7 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             accent_hex: "#E88FA2".into(),
+            theme: "system".into(),
             show_mirror: true,
             show_media: true,
             show_chat: true,

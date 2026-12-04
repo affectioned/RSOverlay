@@ -150,10 +150,10 @@ pub fn popout_button(ui: &mut egui::Ui, caption: &str, accent: egui::Color32) {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 22.0), egui::Sense::click());
     let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
     let p = ui.painter();
-    p.rect_filled(rect, 6.0, motion::mix(crate::theme::BG_RAISED, accent.gamma_multiply(0.25), hover));
+    p.rect_filled(rect, 6.0, motion::mix(crate::theme::bg_raised(), accent.gamma_multiply(0.25), hover));
     // ↗ drawn as vectors: box corner + diagonal arrow.
     let c = rect.center();
-    let s = egui::Stroke::new(1.6_f32, motion::mix(theme::FG_MUTED, accent, hover));
+    let s = egui::Stroke::new(1.6_f32, motion::mix(theme::fg_muted(), accent, hover));
     p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, -4.0)], s);
     p.line_segment([c + egui::vec2(0.0, -4.0), c + egui::vec2(4.0, -4.0)], s);
     p.line_segment([c + egui::vec2(4.0, -4.0), c + egui::vec2(4.0, 0.0)], s);
@@ -219,15 +219,15 @@ pub fn frame(
                 resp = resp.on_hover_text(k.label());
             }
             let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
-            let fill = if sel { accent.gamma_multiply(0.22) } else { motion::mix(crate::theme::BG_RAISED, crate::theme::BG_HOVER, hover) };
+            let fill = if sel { accent.gamma_multiply(0.22) } else { motion::mix(crate::theme::bg_raised(), crate::theme::bg_hover(), hover) };
             ui.painter().rect_filled(r, 12.0, fill);
-            let tint = if sel { accent } else { theme::FG_MUTED };
+            let tint = if sel { accent } else { theme::fg_muted() };
             let icon_c = if label { egui::pos2(r.left() + 18.0, r.center().y) } else { r.center() };
             icon(k.icon(), 16.0, tint).paint_at(ui, egui::Rect::from_center_size(icon_c, egui::vec2(16.0, 16.0)));
             if label {
                 // Clipped to the tab: a squeezed label can never spill out.
                 ui.painter_at(r.shrink2(egui::vec2(4.0, 0.0))).text(egui::pos2(r.left() + 32.0, r.center().y), egui::Align2::LEFT_CENTER, k.label(),
-                    egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), if sel { theme::FG_PRIMARY } else { theme::FG_MUTED });
+                    egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), if sel { theme::fg_primary() } else { theme::fg_muted() });
             }
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !sel {
                 out.select = Some(i);
@@ -288,7 +288,7 @@ fn tab_widths(full: &[f32], active: usize, avail: f32, gap: f32) -> Vec<(f32, bo
 }
 
 fn tab_width(ui: &egui::Ui, label: &str) -> f32 {
-    let g = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), theme::FG_PRIMARY);
+    let g = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), theme::fg_primary());
     g.size().x + 46.0
 }
 

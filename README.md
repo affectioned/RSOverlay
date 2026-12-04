@@ -52,6 +52,7 @@ Free alternative to **XSOverlay** · Windows · SteamVR · MIT OR Apache-2.0
 - Notifications from apps like VRCX work unchanged (same API as XSOverlay)
 - Runs on Linux and on the Steam Frame itself; settings sync between your Frame and PC
 - Shows its own CPU, RAM and GPU use
+- AMOLED black, dark or light themes; follows your system's light / dark setting by default
 - Updates itself
 
 > Coming from XSOverlay? RSOverlay imports your XSOverlay settings and controller binds.
@@ -204,7 +205,10 @@ Build from source:
   merge them into tabs, split them back out
 
 **Keyboard**
-- Physical layout with labels from your system keyboard layout
+- Physical layout with labels from your system keyboard layout, printed
+  like an office keyboard: flat square keys, capital letters, both symbols
+  on number keys, small word labels on wide keys ("← backspace", "↑ shift")
+  and each numpad key's second job under its digit
 - Real key hold (no fake auto-repeat, which matters in games), sticky and
   lockable modifiers, VRChat chatbox mode; minimal, compact or full
 - Full: a full-size keyboard (F-keys, Ins/Home/PgUp, arrows, Cut/Copy/Paste
@@ -240,6 +244,9 @@ Build from source:
 - Batteries for HMD, controllers and trackers, with playtime estimates,
   low-battery alerts and an optional VRChat avatar parameter (OSC)
 - VRChat OSC chatbox, including "share now playing"
+- Themes (Settings › Appearance): System (default; AMOLED black when your
+  system is dark, Light when it's light, switching live), AMOLED, Dark or
+  Light, for every panel: dashboard, wrist, windows and keyboard
 - Macros, night light (the interface is English for now; translations are planned)
 - Discord Rich Presence (off by default; "In VR · 3 windows open", headset battery,
   optionally your music), switched on / off live in Settings › Discord

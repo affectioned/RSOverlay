@@ -119,14 +119,14 @@ pub fn nav_rail(ui: &mut egui::Ui, page: &mut Page, badge: usize, keyboard_open:
     let edge = ui.max_rect().right() + 6.0;
     ui.painter().line_segment(
         [egui::pos2(edge, ui.max_rect().top() - 4.0), egui::pos2(edge, ui.max_rect().bottom())],
-        egui::Stroke::new(1.0_f32, theme::STROKE_CARD),
+        egui::Stroke::new(1.0_f32, theme::stroke_card()),
     );
     ui.horizontal(|ui| {
         ui.set_height(36.0);
         ui.add_space(8.0);
         ui.add(icon(icons::BRAND, 28.0, accent));
         ui.add_space(2.0);
-        ui.label(egui::RichText::new("RSOverlay").font(theme::display(19.0)).color(theme::FG_PRIMARY));
+        ui.label(egui::RichText::new("RSOverlay").font(theme::display(19.0)).color(theme::fg_primary()));
     });
     let quick = if vr {
         ui.add_space(6.0);
@@ -174,14 +174,14 @@ fn quick_actions(ui: &mut egui::Ui, keyboard_open: bool, accent: egui::Color32) 
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 56.0), egui::Sense::click());
                 let resp = resp.on_hover_text(tip);
                 let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
-                let fill = motion::mix(theme::BG_CARD, theme::BG_RAISED, hover);
+                let fill = motion::mix(theme::bg_card(), theme::bg_raised(), hover);
                 ui.painter().rect_filled(rect, theme::RADIUS_CONTROL, fill);
-                let stroke = if on { accent } else { theme::STROKE_CARD };
+                let stroke = if on { accent } else { theme::stroke_card() };
                 ui.painter().rect_stroke(rect, theme::RADIUS_CONTROL, egui::Stroke::new(1.0_f32, stroke));
-                let tint = if on { accent } else { motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover) };
+                let tint = if on { accent } else { motion::mix(theme::fg_muted(), theme::fg_primary(), hover) };
                 icon(src, 20.0, tint).paint_at(ui, egui::Rect::from_center_size(rect.center() - egui::vec2(0.0, 10.0), egui::vec2(20.0, 20.0)));
                 ui.painter().text(rect.center() + egui::vec2(0.0, 14.0), egui::Align2::CENTER_CENTER, label,
-                    egui::FontId::proportional(theme::SIZE_CAPTION), motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover.max(on as u8 as f32)));
+                    egui::FontId::proportional(theme::SIZE_CAPTION), motion::mix(theme::fg_muted(), theme::fg_primary(), hover.max(on as u8 as f32)));
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     match id {
                         0 => out.toggle_keyboard = true,
@@ -206,11 +206,11 @@ fn nav_item(
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), NAV_ITEM_H), egui::Sense::click());
     let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered() && !selected, motion::FAST);
     if hover > 0.0 {
-        ui.painter().rect_filled(rect, theme::RADIUS_CONTROL, theme::BG_CARD.gamma_multiply(hover));
+        ui.painter().rect_filled(rect, theme::RADIUS_CONTROL, theme::bg_card().gamma_multiply(hover));
     }
     // Icon takes the accent and the label brightens as the row activates.
     let on = motion::toggle(ui.ctx(), resp.id.with("sel"), selected, motion::MEDIUM);
-    let tint = motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, on.max(hover));
+    let tint = motion::mix(theme::fg_muted(), theme::fg_primary(), on.max(hover));
     let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), egui::vec2(18.0, 18.0));
     icon(src, 18.0, motion::mix(tint, accent, on)).paint_at(ui, icon_rect);
     let painter = ui.painter();
@@ -218,11 +218,11 @@ fn nav_item(
     painter.text(egui::pos2(rect.left() + 42.0, rect.center().y), egui::Align2::LEFT_CENTER, label, font, tint);
     if badge > 0 {
         let text = if badge > 99 { "99+".to_string() } else { badge.to_string() };
-        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(theme::SIZE_CAPTION), theme::BG_ROOT);
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(theme::SIZE_CAPTION), theme::bg_root());
         let w = (galley.size().x + 12.0).max(20.0);
         let pill = egui::Rect::from_center_size(egui::pos2(rect.right() - 10.0 - w / 2.0, rect.center().y), egui::vec2(w, 20.0));
         painter.rect_filled(pill, 10.0, accent);
-        painter.galley(pill.center() - galley.size() / 2.0, galley, theme::BG_ROOT);
+        painter.galley(pill.center() - galley.size() / 2.0, galley, theme::bg_root());
     }
     (rect, resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked())
 }
@@ -278,8 +278,8 @@ fn search_box(ui: &mut egui::Ui, st: &mut SearchState, entries: &[crate::search:
         .fixed_pos(edit.rect.left_bottom() + egui::vec2(0.0, 6.0))
         .show(ui.ctx(), |ui| {
             egui::Frame::none()
-                .fill(theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0_f32, theme::STROKE_CARD))
+                .fill(theme::bg_card())
+                .stroke(egui::Stroke::new(1.0_f32, theme::stroke_card()))
                 .rounding(theme::RADIUS_CARD)
                 .inner_margin(egui::Margin::same(6.0))
                 .show(ui, |ui| {
@@ -288,16 +288,16 @@ fn search_box(ui: &mut egui::Ui, st: &mut SearchState, entries: &[crate::search:
                         let sel = i == st.selected;
                         let (r, resp) = ui.allocate_exact_size(egui::vec2(380.0, 40.0), egui::Sense::click());
                         if sel || resp.hovered() {
-                            ui.painter().rect_filled(r, theme::RADIUS_CONTROL, if sel { theme::BG_HOVER } else { theme::BG_RAISED });
+                            ui.painter().rect_filled(r, theme::RADIUS_CONTROL, if sel { theme::bg_hover() } else { theme::bg_raised() });
                         }
                         if sel {
                             let bar = egui::Rect::from_min_size(r.left_top() + egui::vec2(0.0, 10.0), egui::vec2(2.0, r.height() - 20.0));
                             ui.painter().rect_filled(bar, 1.0, accent);
                         }
                         ui.painter().text(r.left_center() + egui::vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, &e.title,
-                            egui::FontId::proportional(theme::SIZE_BODY), theme::FG_PRIMARY);
+                            egui::FontId::proportional(theme::SIZE_BODY), theme::fg_primary());
                         ui.painter().text(r.right_center() - egui::vec2(12.0, 0.0), egui::Align2::RIGHT_CENTER, e.hint,
-                            egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), theme::FG_MUTED);
+                            egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), theme::fg_muted());
                         if resp.clicked() {
                             pick = Some(e.target.clone());
                         }
@@ -325,7 +325,7 @@ pub fn header(
     let date = locale::format_date(&now);
     ui.horizontal(|ui| {
         ui.set_height(44.0);
-        ui.label(egui::RichText::new(time).font(theme::medium(theme::SIZE_BODY + 1.0)).color(theme::FG_PRIMARY));
+        ui.label(egui::RichText::new(time).font(theme::medium(theme::SIZE_BODY + 1.0)).color(theme::fg_primary()));
         ui.label(theme::body_muted(&date));
         ui.add_space(12.0);
         // Chips only where they fit beside search (VR is narrower); the
@@ -350,8 +350,8 @@ pub fn header(
 fn icon_button(ui: &mut egui::Ui, src: egui::ImageSource<'static>, active: bool, accent: egui::Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::click());
     let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
-    ui.painter().rect_filled(rect, theme::RADIUS_CONTROL, motion::mix(theme::BG_ROOT, theme::BG_RAISED, hover));
-    let tint = motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover);
+    ui.painter().rect_filled(rect, theme::RADIUS_CONTROL, motion::mix(theme::bg_root(), theme::bg_raised(), hover));
+    let tint = motion::mix(theme::fg_muted(), theme::fg_primary(), hover);
     icon(src, 20.0, tint).paint_at(ui, egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 20.0)));
     if active {
         ui.painter().circle_filled(rect.center() + egui::vec2(7.0, -8.0), 4.0, accent);
@@ -369,11 +369,11 @@ fn battery_chip(ui: &mut egui::Ui, b: &BatteryReading, _accent: egui::Color32) {
     // Painted rather than a Frame: a Frame in a right-to-left row
     // stretches to the full header height.
     let font = egui::FontId::proportional(theme::SIZE_CAPTION + 1.0);
-    let color = if low { theme::DANGER } else { theme::FG_MUTED };
+    let color = if low { theme::DANGER } else { theme::fg_muted() };
     let galley = ui.painter().layout_no_wrap(text, font, color);
     let icon_w = if has_icon { 22.0 } else { 0.0 };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(galley.size().x + 18.0 + icon_w, 28.0), egui::Sense::hover());
-    ui.painter().rect_stroke(rect, rect.height() / 2.0, egui::Stroke::new(1.0_f32, if low { theme::DANGER } else { theme::STROKE_CARD }));
+    ui.painter().rect_stroke(rect, rect.height() / 2.0, egui::Stroke::new(1.0_f32, if low { theme::DANGER } else { theme::stroke_card() }));
     if has_icon {
         let ir = egui::Rect::from_center_size(egui::pos2(rect.left() + 9.0 + 9.0, rect.center().y), egui::vec2(20.0, 14.0));
         crate::battery::paint_device_icon(ui, b, ir, color);
@@ -412,10 +412,10 @@ pub fn paint_grab_hud(ctx: &egui::Context, hud: GrabHud, accent: egui::Color32) 
     } else {
         format!("Moving · {:.0} cm wide · {:.1} m away", hud.width_m * 100.0, hud.dist_m)
     };
-    let galley = p.layout_no_wrap(text, egui::FontId::proportional(theme::SIZE_BODY + 1.0), theme::BG_ROOT);
+    let galley = p.layout_no_wrap(text, egui::FontId::proportional(theme::SIZE_BODY + 1.0), theme::bg_root());
     let pill = egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 26.0), galley.size() + egui::vec2(28.0, 14.0));
     p.rect_filled(pill, pill.height() / 2.0, accent);
-    p.galley(pill.center() - galley.size() / 2.0, galley, theme::BG_ROOT);
+    p.galley(pill.center() - galley.size() / 2.0, galley, theme::bg_root());
 }
 
 /// The resize handle's own texture: a dark disc with a white double
@@ -615,7 +615,7 @@ pub fn paint_beam_anim(ctx: &egui::Context, time: Option<f32>) {
 /// signature mark.
 pub fn page_title(ui: &mut egui::Ui, title: &str, accent: egui::Color32) {
     ui.add_space(4.0);
-    let r = ui.label(egui::RichText::new(title).font(theme::display(26.0)).color(theme::FG_PRIMARY)).rect;
+    let r = ui.label(egui::RichText::new(title).font(theme::display(26.0)).color(theme::fg_primary())).rect;
     let rule = egui::Rect::from_min_size(r.left_bottom() + egui::vec2(1.0, 6.0), egui::vec2(28.0, 3.0));
     ui.painter().rect_filled(rule, 1.5, accent);
     ui.add_space(theme::GUTTER + 6.0);

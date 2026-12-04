@@ -47,7 +47,8 @@ pub struct EguiPanel {
     width: u32,
     height: u32,
     ppp: f32,
-    clear: wgpu::Color,
+    /// `None`: the theme's background.
+    clear: Option<wgpu::Color>,
 }
 
 impl EguiPanel {
@@ -64,7 +65,7 @@ impl EguiPanel {
         ctx.set_pixels_per_point(ppp);
         theme::install(&ctx);
         icons::install_loaders(&ctx);
-        Self { ctx, renderer, width, height, ppp, clear: wgpu::Color::BLACK }
+        Self { ctx, renderer, width, height, ppp, clear: None }
     }
 
     /// UI scale. VR uses a larger value than the desktop preview: the
@@ -77,7 +78,7 @@ impl EguiPanel {
     /// Background the target is cleared to before egui draws. VR panels
     /// clear to transparent so rounded corners show the world behind.
     pub fn set_clear(&mut self, clear: wgpu::Color) {
-        self.clear = clear;
+        self.clear = Some(clear);
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -105,6 +106,7 @@ impl EguiPanel {
         raw_input: egui::RawInput,
         build_ui: F,
     ) -> std::time::Duration {
+        theme::sync(&self.ctx);
         let output = self.ctx.run(raw_input, build_ui);
         let repaint_in = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
         let clipped = self.ctx.tessellate(output.shapes, output.pixels_per_point);
@@ -126,8 +128,11 @@ impl EguiPanel {
                     view: target,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        // BG_ROOT = pure black (AMOLED).
-                        load: wgpu::LoadOp::Clear(self.clear),
+                        // Unset: the theme's background.
+                        load: wgpu::LoadOp::Clear(self.clear.unwrap_or_else(|| {
+                            let c = egui::Rgba::from(theme::bg_root());
+                            wgpu::Color { r: c.r() as f64, g: c.g() as f64, b: c.b() as f64, a: 1.0 }
+                        })),
                         store: wgpu::StoreOp::Store,
                     },
                 })],

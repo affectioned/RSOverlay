@@ -6,6 +6,7 @@ pub mod crop;
 pub mod dj;
 pub mod kbfav;
 pub mod layouts;
+pub mod os_theme;
 pub mod panel;
 pub mod perf;
 pub mod perflog;

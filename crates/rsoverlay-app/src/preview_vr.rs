@@ -116,6 +116,9 @@ enum Preset {
     KeyboardFavs,
     /// Keyboard close-up mid-swipe: the trail and the other readings (not in `ALL`).
     KeyboardSwipe,
+    /// Keyboard close-up with a word half typed: suggestions in the bar
+    /// (not in `ALL`).
+    KeyboardTyping,
     /// The full-size keyboard close-up, with / without its numpad (not in `ALL`).
     KeyboardFull,
     KeyboardFullNoPad,
@@ -162,6 +165,7 @@ impl Preset {
             "resize-drag" => Self::ResizeDrag,
             "resize-x" => Self::ResizeX,
             "dash-resize" => Self::DashResize,
+            "keyboard-typing" => Self::KeyboardTyping,
             t if t.starts_with("tutorial") => {
                 let step = t.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(1);
                 Self::Tutorial(step.clamp(1, rsoverlay_ui::tutorial::STEPS as u8))
@@ -182,6 +186,7 @@ impl Preset {
             Self::WristSession => "wrist-session",
             Self::KeyboardFavs => "keyboard-favs",
             Self::KeyboardSwipe => "keyboard-swipe",
+            Self::KeyboardTyping => "keyboard-typing",
             Self::KeyboardFull => "keyboard-full",
             Self::KeyboardFullNoPad => "keyboard-full-nopad",
             Self::Audio => "audio",
@@ -207,7 +212,7 @@ impl Preset {
             Self::WristCompact => (-0.46, -0.60, 0.25),
             // Taller (three rows of status chips): look a little lower, step back.
             Self::WristExpanded | Self::WristMuted | Self::WristSession => (-0.42, -0.70, 0.17),
-            Self::KeyboardFavs | Self::KeyboardSwipe => (0.0, -0.46, -0.55),
+            Self::KeyboardFavs | Self::KeyboardSwipe | Self::KeyboardTyping => (0.0, -0.46, -0.55),
             Self::KeyboardFull | Self::KeyboardFullNoPad => (0.0, -0.46, -0.8),
             Self::Audio | Self::AudioOutputs => (-0.0, -0.16, -0.18),
             Self::Tutorial(2) => (-0.10, -0.45, -0.25),
@@ -341,6 +346,7 @@ impl Preset {
             Self::WristSession => vec![wrist(false, Vec3::new(-0.15, 1.30, -0.30), None)],
             Self::KeyboardFavs => vec![keyboard(arc(0.0, 0.48, 1.16), Some((0.56, 0.07)))],
             Self::KeyboardSwipe => vec![keyboard(arc(0.0, 0.48, 1.16), Some((0.69, 0.47)))],
+            Self::KeyboardTyping => vec![keyboard(arc(0.0, 0.48, 1.16), Some((0.42, 0.62)))],
             Self::KeyboardFull | Self::KeyboardFullNoPad => {
                 // The panel widens (and gains a row) so keys keep their size.
                 let (w, h) = rsoverlay_ui::vrkeyboard::panel_scale(rsoverlay_ui::vrkeyboard::KbLayout::Full, self == Self::KeyboardFull);
@@ -507,6 +513,9 @@ pub fn run(
     hooks.demo_batteries = true;
     let mut dev_view = DevView::default();
     crate::preview::seed_dev_view(&mut dev_view, &app_config, &hooks);
+    if let Some(t) = &hooks.theme {
+        rsoverlay_ui::theme::set_mode(rsoverlay_ui::theme::Mode::from_key(t));
+    }
     dev_view.dock_layout = true;
     dev_view.set_demo_media("Northern Lights", "Ambient Works");
     // A made-up cover for the Media theme (shown on the wrist scenes).
@@ -555,6 +564,10 @@ pub fn run(
     if matches!(preset, Preset::KeyboardFull | Preset::KeyboardFullNoPad) {
         keyboard.layout = rsoverlay_ui::vrkeyboard::KbLayout::Full;
         keyboard.hide_numpad = preset == Preset::KeyboardFullNoPad;
+        keyboard.suggestions = true;
+        keyboard.set_word_for_preview("keyb");
+    }
+    if preset == Preset::KeyboardTyping {
         keyboard.suggestions = true;
         keyboard.set_word_for_preview("keyb");
     }

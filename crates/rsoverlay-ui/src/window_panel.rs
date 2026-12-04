@@ -145,7 +145,7 @@ pub fn show(
                 // stays solid so it can always be found): OpenVR honours
                 // the texture's alpha.
                 let a = opacity.clamp(MIN_CONTENT_OPACITY, 1.0);
-                ui.painter().rect_filled(rect.expand(2.0), 10.0, theme::BG_ROOT.gamma_multiply(a));
+                ui.painter().rect_filled(rect.expand(2.0), 10.0, theme::bg_root().gamma_multiply(a));
                 let resp = ui.put(
                     rect,
                     egui::Image::new((m.id, rect.size()))
@@ -172,9 +172,9 @@ pub fn show(
                 }
             }
             None => {
-                ui.painter().rect_filled(content, 12.0, theme::BG_CARD);
+                ui.painter().rect_filled(content, 12.0, theme::bg_card());
                 ui.painter().text(content.center(), egui::Align2::CENTER_CENTER, "capture unavailable",
-                    egui::FontId::proportional(theme::SIZE_BODY), theme::FG_MUTED);
+                    egui::FontId::proportional(theme::SIZE_BODY), theme::fg_muted());
             }
         }
 
@@ -254,7 +254,7 @@ pub fn paint_crop_overlay(p: &egui::Painter, rect: egui::Rect, crop: CropRect, l
     p.rect_stroke(keep, 2.0, egui::Stroke::new(if live { 4.0_f32 } else { 3.0 }, accent));
     for c in [keep.left_top(), keep.right_top(), keep.left_bottom(), keep.right_bottom()] {
         p.circle_filled(c, 7.0, accent);
-        p.circle_stroke(c, 7.0, egui::Stroke::new(1.5_f32, theme::BG_ROOT));
+        p.circle_stroke(c, 7.0, egui::Stroke::new(1.5_f32, theme::bg_root()));
     }
 }
 
@@ -262,7 +262,7 @@ pub fn paint_crop_overlay(p: &egui::Painter, rect: egui::Rect, crop: CropRect, l
 /// (reset, done) clicked.
 pub fn crop_bar(ui: &mut egui::Ui, bar: egui::Rect, can_reset: bool, accent: egui::Color32) -> (bool, bool) {
     theme::mark_hit_area(ui.ctx(), bar.expand2(egui::vec2(0.0, 4.0)).with_min_y(bar.top() - 8.0));
-    ui.painter().rect_filled(bar, 14.0, theme::BG_ROOT);
+    ui.painter().rect_filled(bar, 14.0, theme::bg_root());
     ui.painter().rect_stroke(bar, 14.0, egui::Stroke::new(1.0_f32, accent));
     let mut bar_ui = ui.child_ui(bar.shrink2(egui::vec2(16.0, 8.0)), egui::Layout::left_to_right(egui::Align::Center));
     bar_ui.add(egui::Label::new(theme::body("Crop: drag over the part of the window to keep")).truncate(true));
@@ -360,13 +360,13 @@ pub fn toolbar(
     // The toolbar and the strip above it (no laser gap between the
     // window and its bar).
     theme::mark_hit_area(ui.ctx(), bar.expand2(egui::vec2(0.0, 4.0)).with_min_y(bar.top() - 8.0));
-    ui.painter().rect_filled(bar, 14.0, theme::BG_ROOT);
-    ui.painter().rect_stroke(bar, 14.0, egui::Stroke::new(1.0_f32, theme::STROKE_CARD));
+    ui.painter().rect_filled(bar, 14.0, theme::bg_root());
+    ui.painter().rect_stroke(bar, 14.0, egui::Stroke::new(1.0_f32, theme::stroke_card()));
     let mut bar_ui = ui.child_ui(bar.shrink2(egui::vec2(16.0, 8.0)), egui::Layout::left_to_right(egui::Align::Center));
     if let Some(id) = icon {
         bar_ui.add(egui::Image::new((id, egui::vec2(24.0, 24.0))));
     }
-    bar_ui.add(egui::Label::new(egui::RichText::new(title).color(theme::FG_PRIMARY).size(theme::SIZE_BODY)).truncate(true));
+    bar_ui.add(egui::Label::new(egui::RichText::new(title).color(theme::fg_primary()).size(theme::SIZE_BODY)).truncate(true));
     let mut out = ToolbarOut::default();
     bar_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         (out.attach, out.close, out.toggle_pin) = dock_controls(ui, attach, pinned, accent);
@@ -493,17 +493,17 @@ fn uac_banner(ui: &egui::Ui, content: egui::Rect) {
     let w = (content.width() - 40.0).min(720.0);
     let r = egui::Rect::from_min_size(egui::pos2(content.center().x - w / 2.0, content.top() + 20.0), egui::vec2(w, 92.0));
     let p = ui.painter();
-    p.rect_filled(r, 14.0, egui::Color32::from_black_alpha(230));
+    p.rect_filled(r, 14.0, theme::scrim(230));
     p.rect_stroke(r, 14.0, egui::Stroke::new(1.5_f32, theme::DANGER));
     p.text(r.center_top() + egui::vec2(0.0, 26.0), egui::Align2::CENTER_CENTER,
         "This window is running as administrator",
         egui::FontId::proportional(theme::SIZE_CARD_TITLE), theme::DANGER);
     p.text(r.center_top() + egui::vec2(0.0, 58.0), egui::Align2::CENTER_CENTER,
         "Windows (UAC) blocks VR input to it — use your PC's mouse/keyboard,",
-        egui::FontId::proportional(theme::SIZE_BODY), theme::FG_PRIMARY);
+        egui::FontId::proportional(theme::SIZE_BODY), theme::fg_primary());
     p.text(r.center_top() + egui::vec2(0.0, 78.0), egui::Align2::CENTER_CENTER,
         "or enable Settings → Administrator → Run as administrator.",
-        egui::FontId::proportional(theme::SIZE_BODY), theme::FG_MUTED);
+        egui::FontId::proportional(theme::SIZE_BODY), theme::fg_muted());
 }
 
 /// The controls every floating panel carries (windows, widgets, the
@@ -558,14 +558,14 @@ pub fn unlink_pill(ui: &mut egui::Ui, accent: egui::Color32) -> bool {
 pub fn pill(ui: &mut egui::Ui, text: &str, on: bool, accent: egui::Color32) -> egui::Response {
     let glyph = crate::glyphs::Glyph::from_label(text);
     let font = egui::FontId::proportional(theme::SIZE_CAPTION + 2.0);
-    let galley = ui.painter().layout_no_wrap(if glyph.is_some() { String::new() } else { text.to_string() }, font, theme::FG_PRIMARY);
+    let galley = ui.painter().layout_no_wrap(if glyph.is_some() { String::new() } else { text.to_string() }, font, theme::fg_primary());
     let size = egui::vec2(if glyph.is_some() { 34.0 } else { galley.size().x + 24.0 }, 34.0);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
     let sel = motion::toggle(ui.ctx(), resp.id.with("on"), on, motion::MEDIUM);
-    let base = motion::mix(crate::theme::BG_RAISED, crate::theme::BG_HOVER, hover);
+    let base = motion::mix(crate::theme::bg_raised(), crate::theme::bg_hover(), hover);
     ui.painter().rect_filled(rect, 17.0, motion::mix(base, accent.gamma_multiply(0.25), sel));
-    let color = motion::mix(theme::FG_MUTED, if on { accent } else { theme::FG_PRIMARY }, sel.max(hover));
+    let color = motion::mix(theme::fg_muted(), if on { accent } else { theme::fg_primary() }, sel.max(hover));
     match glyph {
         Some(g) => crate::glyphs::draw(ui.painter(), g, rect.center(), 14.0, color),
         None => ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color),
@@ -680,7 +680,7 @@ pub fn source_grid(ui: &mut egui::Ui, sources: &mut SourcePicker, open: &[Captur
     // (tile, hide / unhide) asked for this frame.
     let mut toggle_app: Option<String> = None;
     if !needle.is_empty() {
-        ui.label(egui::RichText::new(format!("{} of {}", choices.len(), sources.choices.len())).size(theme::SIZE_CAPTION + 1.0).color(theme::FG_MUTED));
+        ui.label(egui::RichText::new(format!("{} of {}", choices.len(), sources.choices.len())).size(theme::SIZE_CAPTION + 1.0).color(theme::fg_muted()));
         ui.add_space(6.0);
     }
     for row in choices.chunks(cols) {
@@ -690,7 +690,7 @@ pub fn source_grid(ui: &mut egui::Ui, sources: &mut SourcePicker, open: &[Captur
                 let is_open = open.contains(src);
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, TILE_H), egui::Sense::click());
                 let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
-                let fill = motion::mix(theme::BG_CARD, crate::theme::BG_HOVER, hover);
+                let fill = motion::mix(theme::bg_card(), crate::theme::bg_hover(), hover);
                 ui.painter().rect_filled(rect, 14.0, fill);
                 if is_open {
                     ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.5_f32, accent));
@@ -699,10 +699,10 @@ pub fn source_grid(ui: &mut egui::Ui, sources: &mut SourcePicker, open: &[Captur
                 let preview = egui::Rect::from_min_max(rect.min + egui::vec2(10.0, 10.0), egui::pos2(rect.right() - 10.0, rect.bottom() - 52.0));
                 let caption = rect.left_bottom() + egui::vec2(0.0, -26.0);
                 let icon_r = egui::Rect::from_center_size(caption + egui::vec2(28.0, 0.0), egui::vec2(26.0, 26.0));
-                ui.painter().rect_filled(preview, 10.0, theme::BG_ROOT);
+                ui.painter().rect_filled(preview, 10.0, theme::bg_root());
                 let label = match src {
                     CaptureSource::Monitor(i) => {
-                        let tint = if is_open { accent } else { theme::FG_MUTED };
+                        let tint = if is_open { accent } else { theme::fg_muted() };
                         crate::icons::icon(crate::icons::MONITOR, 48.0, tint)
                             .paint_at(ui, egui::Rect::from_center_size(preview.center(), egui::vec2(48.0, 48.0)));
                         crate::icons::icon(crate::icons::MONITOR, 22.0, tint).paint_at(ui, icon_r.shrink(2.0));
@@ -720,13 +720,13 @@ pub fn source_grid(ui: &mut egui::Ui, sources: &mut SourcePicker, open: &[Captur
                             None => match icon {
                                 Some(id) => egui::Image::new((id, egui::vec2(48.0, 48.0)))
                                     .paint_at(ui, egui::Rect::from_center_size(preview.center(), egui::vec2(48.0, 48.0))),
-                                None => crate::icons::icon(crate::icons::MONITOR, 48.0, theme::FG_FAINT)
+                                None => crate::icons::icon(crate::icons::MONITOR, 48.0, theme::fg_faint())
                                     .paint_at(ui, egui::Rect::from_center_size(preview.center(), egui::vec2(48.0, 48.0))),
                             },
                         }
                         match icon {
                             Some(id) => egui::Image::new((id, icon_r.size())).paint_at(ui, icon_r),
-                            None => crate::icons::icon(crate::icons::MONITOR, 22.0, theme::FG_MUTED).paint_at(ui, icon_r.shrink(2.0)),
+                            None => crate::icons::icon(crate::icons::MONITOR, 22.0, theme::fg_muted()).paint_at(ui, icon_r.shrink(2.0)),
                         }
                         title.clone()
                     }
@@ -737,7 +737,7 @@ pub fn source_grid(ui: &mut egui::Ui, sources: &mut SourcePicker, open: &[Captur
                 let font = egui::FontId::proportional(theme::SIZE_BODY);
                 let label: String = ui.fonts(|f| label.chars().filter(|c| f.has_glyph(&font, *c)).collect());
                 painter.text(caption + egui::vec2(50.0, 0.0), egui::Align2::LEFT_CENTER,
-                    shell_truncate(label.trim(), 28), font, theme::FG_PRIMARY);
+                    shell_truncate(label.trim(), 28), font, theme::fg_primary());
                 // Hide / unhide this app from the list (top-right of the tile).
                 let mut hide_clicked = false;
                 if let Some(app) = app_of(src) {

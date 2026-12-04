@@ -482,7 +482,40 @@ pub struct VrKeyboard {
     pub fav_current: Option<usize>,
 }
 
-/// A letter press that may become a swipe.
+/// Corner radius of keys and bar buttons: blocky, like an office keyboard.
+const KEY_RADIUS: f32 = 5.0;
+
+/// A numpad digit's other job (Num Lock off), printed under it.
+fn numpad_sub(k: ScanKey) -> Option<&'static str> {
+    if k.ext {
+        return None;
+    }
+    Some(match k.scan {
+        0x47 => "home",
+        0x48 => "↑",
+        0x49 => "pg up",
+        0x4B => "←",
+        0x4D => "→",
+        0x4F => "end",
+        0x50 => "↓",
+        0x51 => "pg dn",
+        0x52 => "insert",
+        0x53 => "delete",
+        _ => return None,
+    })
+}
+
+/// A bar button: key-coloured with a hairline; switched on, an accent
+/// outline (its label turns accent too).
+fn bar_button(p: &egui::Painter, r: egui::Rect, hover: bool, on: bool, accent: egui::Color32) {
+    p.rect_filled(r, KEY_RADIUS, theme::palette().key);
+    if hover {
+        p.rect_filled(r, KEY_RADIUS, theme::veil(0x0C));
+    }
+    p.rect_stroke(r, KEY_RADIUS, egui::Stroke::new(1.0_f32, if on { accent } else { theme::stroke_card() }));
+}
+
+/// A letter press that may become a swipe./// A letter press that may become a swipe.
 struct Swipe {
     /// The key it started on (leaving it makes this a swipe).
     start: egui::Rect,
@@ -533,7 +566,7 @@ fn chip_layout(painter: &egui::Painter, area: egui::Rect, words: &[String]) -> V
     let mut x = area.left();
     let mut out = Vec::new();
     for w in words {
-        let tw = painter.layout_no_wrap(w.clone(), font.clone(), theme::FG_PRIMARY).size().x;
+        let tw = painter.layout_no_wrap(w.clone(), font.clone(), theme::fg_primary()).size().x;
         let r = egui::Rect::from_min_max(egui::pos2(x, area.center().y - 16.0), egui::pos2(x + tw + pad * 2.0, area.center().y + 16.0));
         if r.right() > area.right() {
             break;
@@ -898,7 +931,7 @@ impl VrKeyboard {
         let unit = (full_card.width() - 24.0) / span;
         let units = if self.layout == KbLayout::Full { span } else { self.layout.units() };
         let card = egui::Rect::from_center_size(full_card.center(), egui::vec2(unit * units + 24.0, full_card.height()));
-        theme::surface(&painter, card.shrink(6.0), 22.0);
+        theme::surface(&painter, card.shrink(6.0), 12.0);
         let bar = egui::Rect::from_min_size(card.min + egui::vec2(16.0, 6.0), egui::vec2(card.width() - 32.0, TOP_BAR));
         // Bar buttons, right to left; the minimal bar drops Copy / Paste /
         // repeat. `Rect::NOTHING` = not shown (never hit).
@@ -932,7 +965,8 @@ impl VrKeyboard {
         let busy_caption = !matches!(self.dictation, Dictation::Idle) || self.blocked;
         let words: Vec<String> = if busy_caption { Vec::new() } else { self.completions().to_vec() };
         let chip_left = if self.vrchat { bar.left() + (right - bar.left()) * 0.45 } else { bar.left() };
-        let chips = chip_layout(&painter, egui::Rect::from_min_max(egui::pos2(chip_left, bar.top()), egui::pos2(right - 8.0, bar.bottom())), &words);
+        let strip = egui::Rect::from_min_max(egui::pos2(chip_left, bar.top()), egui::pos2(right - 8.0, bar.bottom()));
+        let chips = chip_layout(&painter, strip, &words);
         let chips_on = !chips.is_empty();
         let caption = |t: &str, c: egui::Color32| {
             painter_bar.text(bar.left_center(), egui::Align2::LEFT_CENTER, t, egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), c);
@@ -948,7 +982,7 @@ impl VrKeyboard {
         } else if self.vrchat {
             let shown = if self.vrc_buf.is_empty() { "VRChat message… (Enter sends)".to_string() } else { format!("{}|", self.vrc_buf) };
             painter_bar.text(bar.left_center(), egui::Align2::LEFT_CENTER, shown,
-                egui::FontId::proportional(theme::SIZE_BODY), if self.vrc_buf.is_empty() { theme::FG_MUTED } else { theme::FG_PRIMARY });
+                egui::FontId::proportional(theme::SIZE_BODY), if self.vrc_buf.is_empty() { theme::fg_muted() } else { theme::fg_primary() });
         } else if internal && !chips_on {
             painter_bar.text(bar.left_center(), egui::Align2::LEFT_CENTER, "TYPING INTO RSOVERLAY",
                 egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), accent);
@@ -958,7 +992,7 @@ impl VrKeyboard {
                 egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), theme::DANGER);
         } else {
             painter_bar.text(bar.left_center(), egui::Align2::LEFT_CENTER, "KEYBOARD",
-                egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), theme::FG_MUTED);
+                egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), theme::fg_muted());
         }
 
         let area = egui::Rect::from_min_max(egui::pos2(card.left() + 12.0, bar.bottom() + 4.0), card.max - egui::vec2(12.0, 12.0));
@@ -1273,43 +1307,90 @@ impl VrKeyboard {
                     out.hovered.push((hand, name, p));
                 }
             }
-            let fill = if held || mod_on || mod_locked {
-                accent.gamma_multiply(if mod_locked { 0.55 } else { 0.32 })
+            // Low-profile keys in the theme's key colour, squared off,
+            // outlined by a hairline; the key you point at brightens its
+            // outline, held keys and modifiers fill with the accent.
+            let pal = theme::palette();
+            let lit = held || mod_on || mod_locked;
+            let face = *rect;
+            painter.rect_filled(face, KEY_RADIUS, pal.key);
+            if lit {
+                painter.rect_filled(face, KEY_RADIUS, accent.gamma_multiply(if mod_locked { 0.55 } else { 0.32 }));
             } else if hover {
-                crate::theme::veil(0x24)
-            } else {
-                crate::theme::veil(0x10)
-            };
-            painter.rect_filled(*rect, rect.height().min(rect.width()) * 0.28, fill);
-            if mod_locked {
-                painter.rect_stroke(*rect, 10.0, egui::Stroke::new(2.0_f32, accent));
+                painter.rect_filled(face, KEY_RADIUS, theme::veil(0x0C));
             }
-            // Size from the smaller key dimension: correct at any panel aspect.
+            let edge = if mod_locked { egui::Stroke::new(2.0_f32, accent) } else { egui::Stroke::new(1.0_f32, if hover && !lit { theme::fg_faint() } else { theme::stroke_card() }) };
+            painter.rect_stroke(face, KEY_RADIUS, edge);
+            // Legends printed like an office keyboard: capital letters,
+            // lowercase word labels with arrows. Sizes from the smaller key
+            // dimension, so they fit at any panel aspect.
             let em = row_h.min(unit);
-            let (text, size) = match k.kind {
-                Kind::Char => (self.labels.get(&k.k).cloned().unwrap_or_default(), em * 0.42),
-                // Numpad digits and signs read like the main ones.
-                Kind::Named(l) if l.chars().count() == 1 && !l.starts_with(|c: char| "←→↑↓⏎⌫".contains(c)) => (l.to_string(), em * 0.38),
-                Kind::Named(l) | Kind::Mod(_, l) | Kind::Chord(_, l) => (l.to_string(), em * 0.27),
+            let text = match k.kind {
+                Kind::Char => self.labels.get(&k.k).cloned().unwrap_or_default(),
+                Kind::Named(l) | Kind::Mod(_, l) | Kind::Chord(_, l) => l.to_string(),
                 Kind::Gap => continue,
             };
             let num_on = k.k == ScanKey::ext(0x45) && physical::num_lock_on();
             let caps_on = k.k == ScanKey::new(0x3A) && physical::caps_lock_on();
-            let color = if caps_on || num_on { accent } else { theme::FG_PRIMARY };
-            // Secondary legend (the other Shift state), small, top-right —
-            // skipped for letters, whose shifted form is just the capital.
+            let color = if caps_on || num_on { accent } else { pal.legend };
+            let pad = em * 0.14;
+            if let Some(sub) = numpad_sub(k.k) {
+                // Numpad: the digit, and its other job small below.
+                painter.text(face.center() - egui::vec2(0.0, em * 0.1), egui::Align2::CENTER_CENTER, &text, egui::FontId::proportional(em * 0.34), color);
+                painter.text(face.center() + egui::vec2(0.0, em * 0.22), egui::Align2::CENTER_CENTER, sub, egui::FontId::proportional(em * 0.18), theme::fg_muted());
+                continue;
+            }
             if k.kind == Kind::Char {
-                if let (Some(alt), Some(main)) = (self.alt_labels.get(&k.k), self.labels.get(&k.k)) {
-                    if alt != main && alt.to_lowercase() != main.to_lowercase() {
-                        painter.text(rect.right_top() + egui::vec2(-8.0, 6.0), egui::Align2::RIGHT_TOP, alt,
-                            egui::FontId::proportional(em * 0.22), theme::FG_MUTED);
-                    }
+                // Symbols: both legends stacked and centred ("!" over
+                // "1"), the one a press types brighter.
+                let alt = self.alt_labels.get(&k.k).filter(|a| a.to_lowercase() != text.to_lowercase());
+                if let Some(alt) = alt {
+                    let shifted = self.mod_active(Mod::Shift);
+                    let (up, down) = if shifted { (text.clone(), alt.clone()) } else { (alt.clone(), text.clone()) };
+                    painter.text(face.center() - egui::vec2(0.0, em * 0.15), egui::Align2::CENTER_CENTER, up, egui::FontId::proportional(em * 0.27), if shifted { color } else { theme::fg_muted() });
+                    painter.text(face.center() + egui::vec2(0.0, em * 0.16), egui::Align2::CENTER_CENTER, down, egui::FontId::proportional(em * 0.3), if shifted { theme::fg_muted() } else { color });
+                    continue;
                 }
+                // Letters print as capitals, as on a real keyboard.
+                let shown = if text.chars().all(char::is_alphabetic) { text.to_uppercase() } else { text };
+                painter.text(face.center(), egui::Align2::CENTER_CENTER, shown, egui::FontId::proportional(em * 0.32), color);
+                continue;
+            }
+            // Wide keys: a small word in the bottom corner on the
+            // keyboard's outer side (not the numpad's wide 0).
+            let word = match text.as_str() {
+                "⌫" if k.w >= 1.25 => Some("← backspace".to_string()),
+                "⏎" if k.w >= 1.25 => Some("enter".to_string()),
+                "Shift" => Some("↑ shift".to_string()),
+                "Caps" => Some("caps lock".to_string()),
+                t if k.w >= 1.25 && t.chars().count() > 1 => Some(t.to_lowercase()),
+                _ => None,
+            };
+            if let Some(word) = word {
+                let left = face.center().x < card.center().x;
+                let (pos, align) = if left { (face.left_bottom() + egui::vec2(pad, -pad), egui::Align2::LEFT_BOTTOM) } else { (face.right_bottom() + egui::vec2(-pad, -pad), egui::Align2::RIGHT_BOTTOM) };
+                painter.text(pos, align, word, egui::FontId::proportional(em * 0.22), color);
+                continue;
+            }
+            // Other named keys (F-keys, Esc, Home …): lowercase, small.
+            if crate::glyphs::Glyph::from_label(&text).is_none() && text.chars().count() > 1 {
+                let t = match text.as_str() {
+                    "PgUp" => "pg up".to_string(),
+                    "PgDn" => "pg dn".to_string(),
+                    "Ins" => "insert".to_string(),
+                    "Del" => "delete".to_string(),
+                    "PrtSc" => "prt sc".to_string(),
+                    "ScrLk" => "scr lk".to_string(),
+                    "Num" => "num lk".to_string(),
+                    t => t.to_lowercase(),
+                };
+                painter.text(face.center(), egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(em * 0.24), color);
+                continue;
             }
             match crate::glyphs::Glyph::from_label(&text) {
-                Some(g) => crate::glyphs::draw(&painter, g, rect.center(), row_h.min(unit) * 0.34, color),
+                Some(g) => crate::glyphs::draw(&painter, g, face.center(), em * 0.28, color),
                 None => {
-                    painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(size), color);
+                    painter.text(face.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(em * 0.32), color);
                 }
             }
         }
@@ -1331,29 +1412,35 @@ impl VrKeyboard {
             if !r.is_positive() {
                 continue;
             }
-            let hover = hovered.iter().any(|p| r.contains(*p));
-            let fill = if on { accent.gamma_multiply(0.3) } else if hover { crate::theme::BG_HOVER } else { crate::theme::BG_RAISED };
-            painter.rect_filled(r, 10.0, fill);
+            bar_button(&painter, r, hovered.iter().any(|p| r.contains(*p)), on, accent);
         }
         // Mic: red while listening, with the level as a ring.
         {
             let hover = hovered.iter().any(|p| mic_r.contains(*p));
-            let (fill, ink) = match &self.dictation {
-                Dictation::Recording { .. } => (theme::DANGER.gamma_multiply(0.85), egui::Color32::WHITE),
-                Dictation::Working(_) => (accent.gamma_multiply(0.3), accent),
-                _ if hover => (crate::theme::BG_HOVER, theme::FG_PRIMARY),
-                _ => (crate::theme::BG_RAISED, theme::FG_PRIMARY),
+            // Listening: solid red; transcribing: an accent outline.
+            let ink = match &self.dictation {
+                Dictation::Recording { .. } => {
+                    painter.rect_filled(mic_r, KEY_RADIUS, theme::DANGER.gamma_multiply(0.85));
+                    egui::Color32::WHITE
+                }
+                Dictation::Working(_) => {
+                    bar_button(&painter, mic_r, hover, true, accent);
+                    accent
+                }
+                _ => {
+                    bar_button(&painter, mic_r, hover, false, accent);
+                    theme::fg_primary()
+                }
             };
-            painter.rect_filled(mic_r, 10.0, fill);
             if let Dictation::Recording { level, .. } = self.dictation {
                 let r = 8.0 + 8.0 * level.clamp(0.0, 1.0).sqrt();
                 painter.circle_stroke(mic_r.center(), r, egui::Stroke::new(1.5_f32, egui::Color32::WHITE.gamma_multiply(0.6)));
             }
             draw_mic(&painter, mic_r.center(), egui::Stroke::new(2.0_f32, ink));
         }
-        let stroke = egui::Stroke::new(2.0_f32, theme::FG_PRIMARY);
+        let stroke = egui::Stroke::new(2.0_f32, theme::fg_primary());
         let star = if self.fav_open || !self.favs.is_empty() { crate::icons::STAR } else { crate::icons::STAR_OUTLINE };
-        crate::icons::paint(&painter, star, egui::Rect::from_center_size(fav_r.center(), egui::vec2(22.0, 22.0)), if self.fav_open { accent } else { theme::FG_PRIMARY });
+        crate::icons::paint(&painter, star, egui::Rect::from_center_size(fav_r.center(), egui::vec2(22.0, 22.0)), if self.fav_open { accent } else { theme::fg_primary() });
         draw_lock(&painter, lock_r.center(), self.locked_pos, if self.locked_pos { egui::Stroke::new(2.0_f32, accent) } else { stroke });
         draw_close(&painter, close_r.center(), stroke);
         for (r, t, on) in [(vrc_r, "VRChat", self.vrchat), (copy_r, "Copy", false), (paste_r, "Paste", false), (size_r, self.layout.label(), self.layout != KbLayout::Compact), (numpad_r, "Numpad", numpad)] {
@@ -1361,24 +1448,23 @@ impl VrKeyboard {
                 continue;
             }
             painter.text(r.center(), egui::Align2::CENTER_CENTER, t,
-                egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), if on { accent } else { theme::FG_PRIMARY });
+                egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), if on { accent } else { theme::fg_primary() });
         }
         if self.multi_layout {
             let hover = hovered.iter().any(|p| lang_r.contains(*p));
-            painter.rect_filled(lang_r, 10.0, if hover { crate::theme::BG_HOVER } else { crate::theme::BG_RAISED });
+            bar_button(&painter, lang_r, hover, false, accent);
             painter.text(lang_r.center(), egui::Align2::CENTER_CENTER, &self.lang,
-                egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), theme::FG_PRIMARY);
+                egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), theme::fg_primary());
         }
         if repeat_r.is_positive() {
             painter.text(repeat_r.center(), egui::Align2::CENTER_CENTER,
                 if self.auto_repeat { "repeat: on" } else { "hold: real" },
-                egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), if self.auto_repeat { accent } else { theme::FG_PRIMARY });
+                egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), if self.auto_repeat { accent } else { theme::fg_primary() });
         }
 
         for (r, w) in chips.iter().zip(&words) {
-            let hover = hovered.iter().any(|p| r.contains(*p));
-            painter.rect_filled(*r, 10.0, if hover { crate::theme::BG_HOVER } else { crate::theme::BG_RAISED });
-            painter.text(r.center(), egui::Align2::CENTER_CENTER, w, egui::FontId::proportional(theme::SIZE_BODY), theme::FG_PRIMARY);
+            bar_button(&painter, *r, hovered.iter().any(|p| r.contains(*p)), false, accent);
+            painter.text(r.center(), egui::Align2::CENTER_CENTER, w, egui::FontId::proportional(theme::SIZE_BODY), theme::fg_primary());
         }
 
         // No cursor of its own: in VR the laser's ring is the cursor
@@ -1398,17 +1484,17 @@ impl VrKeyboard {
             if now {
                 painter.rect_stroke(row, 12.0, egui::Stroke::new(2.0_f32, accent));
             }
-            crate::icons::paint(painter, if now { crate::icons::STAR } else { crate::icons::STAR_OUTLINE }, egui::Rect::from_center_size(egui::pos2(row.left() + 28.0, row.center().y), egui::vec2(22.0, 22.0)), if now { accent } else { theme::FG_MUTED });
-            painter.text(egui::pos2(row.left() + 56.0, row.center().y), egui::Align2::LEFT_CENTER, &f.name, font.clone(), theme::FG_PRIMARY);
-            painter.text(egui::pos2(del.left() - 16.0, row.center().y), egui::Align2::RIGHT_CENTER, &f.summary, small.clone(), theme::FG_MUTED);
+            crate::icons::paint(painter, if now { crate::icons::STAR } else { crate::icons::STAR_OUTLINE }, egui::Rect::from_center_size(egui::pos2(row.left() + 28.0, row.center().y), egui::vec2(22.0, 22.0)), if now { accent } else { theme::fg_muted() });
+            painter.text(egui::pos2(row.left() + 56.0, row.center().y), egui::Align2::LEFT_CENTER, &f.name, font.clone(), theme::fg_primary());
+            painter.text(egui::pos2(del.left() - 16.0, row.center().y), egui::Align2::RIGHT_CENTER, &f.summary, small.clone(), theme::fg_muted());
             painter.rect_filled(*del, 12.0, if hover(*del) { theme::DANGER.gamma_multiply(0.5) } else { crate::theme::veil(0x10) });
-            crate::icons::paint(painter, crate::icons::TRASH, egui::Rect::from_center_size(del.center(), egui::vec2(22.0, 22.0)), if hover(*del) { egui::Color32::WHITE } else { theme::FG_MUTED });
+            crate::icons::paint(painter, crate::icons::TRASH, egui::Rect::from_center_size(del.center(), egui::vec2(22.0, 22.0)), if hover(*del) { egui::Color32::WHITE } else { theme::fg_muted() });
         }
         let full = self.favs.len() >= rsoverlay_core::kbfav::MAX_FAVOURITES;
         painter.rect_filled(l.save, 12.0, if !full && hover(l.save) { accent.gamma_multiply(0.35) } else { crate::theme::veil(if full { 0x08 } else { 0x10 }) });
-        crate::icons::paint(painter, crate::icons::PLUS, egui::Rect::from_center_size(egui::pos2(l.save.left() + 28.0, l.save.center().y), egui::vec2(22.0, 22.0)), if full { theme::FG_FAINT } else { accent });
+        crate::icons::paint(painter, crate::icons::PLUS, egui::Rect::from_center_size(egui::pos2(l.save.left() + 28.0, l.save.center().y), egui::vec2(22.0, 22.0)), if full { theme::fg_faint() } else { accent });
         let text = if full { "Full. Delete one to save another".to_string() } else { format!("Save this keyboard as Favourite {}", self.favs.len() + 1) };
-        painter.text(egui::pos2(l.save.left() + 56.0, l.save.center().y), egui::Align2::LEFT_CENTER, text, font, if full { theme::FG_FAINT } else { theme::FG_PRIMARY });
+        painter.text(egui::pos2(l.save.left() + 56.0, l.save.center().y), egui::Align2::LEFT_CENTER, text, font, if full { theme::fg_faint() } else { theme::fg_primary() });
     }
 
     /// Release everything held (keyboard closed / app exiting) so no key

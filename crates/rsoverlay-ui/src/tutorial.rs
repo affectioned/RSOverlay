@@ -249,13 +249,13 @@ impl Tutorial {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(format!("{} of {}", step + 1, STEPS)).size(theme::SIZE_CAPTION + 1.0).color(accent));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let skip = egui::Button::new(egui::RichText::new("Skip tutorial").size(theme::SIZE_CAPTION + 2.0).color(theme::FG_MUTED)).min_size(egui::vec2(0.0, 28.0));
+                    let skip = egui::Button::new(egui::RichText::new("Skip tutorial").size(theme::SIZE_CAPTION + 2.0).color(theme::fg_muted())).min_size(egui::vec2(0.0, 28.0));
                     if ui.add(skip).clicked() {
                         go = Some(Nav::Skip);
                     }
                 });
             });
-            ui.label(egui::RichText::new(text.title).font(theme::medium(20.0)).color(theme::FG_PRIMARY));
+            ui.label(egui::RichText::new(text.title).font(theme::medium(20.0)).color(theme::fg_primary()));
             ui.label(theme::body(&text.body).size(16.0));
             ui.label(theme::caption(&text.hint));
             // Buttons pinned to the bottom.
@@ -271,7 +271,7 @@ impl Tutorial {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let last = step + 1 >= STEPS;
                     let label = if last { "Done" } else { "Next" };
-                    let next = egui::Button::new(egui::RichText::new(label).size(16.0).color(theme::BG_ROOT)).fill(accent).min_size(egui::vec2(110.0, 38.0));
+                    let next = egui::Button::new(egui::RichText::new(label).size(16.0).color(theme::bg_root())).fill(accent).min_size(egui::vec2(110.0, 38.0));
                     if ui.add(next).clicked() {
                         go = Some(Nav::Next);
                     }

@@ -113,7 +113,7 @@ fn key_row(
             let ch = if state.modifiers.uppercase() { *hi } else { *lo };
             let btn = egui::Button::new(
                 egui::RichText::new(ch.to_string())
-                    .color(theme::FG_PRIMARY)
+                    .color(theme::fg_primary())
                     .size(14.0),
             )
             .min_size(egui::vec2(28.0, 28.0));
@@ -135,7 +135,7 @@ fn key_row(
 }
 
 fn modifier_toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, accent: egui::Color32) {
-    let text = egui::RichText::new(label).color(if *on { accent } else { theme::FG_MUTED });
+    let text = egui::RichText::new(label).color(if *on { accent } else { theme::fg_muted() });
     if ui.add(egui::Button::new(text).min_size(egui::vec2(48.0, 24.0))).clicked() {
         *on = !*on;
     }

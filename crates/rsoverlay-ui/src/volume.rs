@@ -54,7 +54,7 @@ impl VolumeCard {
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.add(icon(icons::SPEAKER, 18.0, crate::theme::FG_MUTED));
+                ui.add(icon(icons::SPEAKER, 18.0, crate::theme::fg_muted()));
                 ui.add_space(6.0);
                 ui.label(theme::card_title("Volume"));
                 crate::widgets::popout_button(ui, "Volume", accent);
@@ -108,7 +108,7 @@ fn row(ui: &mut egui::Ui, name: &str, level: Level, strong: bool) -> Option<Leve
     let mut changed = false;
     ui.horizontal(|ui| {
         let glyph = if l.muted { crate::icons::MUTE } else { crate::icons::SPEAKER };
-        let color = if l.muted { theme::DANGER } else { theme::FG_MUTED };
+        let color = if l.muted { theme::DANGER } else { theme::fg_muted() };
         if ui
             .add(egui::Button::image(crate::icons::icon(glyph, 14.0, color)).min_size(egui::vec2(26.0, 22.0)))
             .on_hover_text(if l.muted { "Unmute" } else { "Mute" })
@@ -117,7 +117,7 @@ fn row(ui: &mut egui::Ui, name: &str, level: Level, strong: bool) -> Option<Leve
             l.muted = !l.muted;
             changed = true;
         }
-        let text = egui::RichText::new(name).color(if strong { theme::FG_PRIMARY } else { theme::FG_MUTED });
+        let text = egui::RichText::new(name).color(if strong { theme::fg_primary() } else { theme::fg_muted() });
         // Fixed-width, left-aligned name column so sliders line up.
         ui.allocate_ui_with_layout(
             egui::vec2(92.0, 20.0),
@@ -135,7 +135,7 @@ fn row(ui: &mut egui::Ui, name: &str, level: Level, strong: bool) -> Option<Leve
         ui.add_sized(
             egui::vec2(VALUE_W, 18.0),
             egui::Label::new(
-                egui::RichText::new(format!("{:.0}", pct)).monospace().size(theme::SIZE_CAPTION + 1.0).color(theme::FG_MUTED),
+                egui::RichText::new(format!("{:.0}", pct)).monospace().size(theme::SIZE_CAPTION + 1.0).color(theme::fg_muted()),
             ),
         );
         if resp.changed() {
@@ -174,7 +174,7 @@ fn devices_ui(ui: &mut egui::Ui, devices: &AudioDevices, refreshed_at: &mut f64,
         ui.horizontal(|ui| {
             // Same label width on both rows so the pickers line up.
             ui.allocate_ui_with_layout(egui::vec2(72.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(icon(glyph, 14.0, theme::FG_MUTED));
+                ui.add(icon(glyph, 14.0, theme::fg_muted()));
                 ui.label(theme::body_muted(flow.label())).on_hover_text(tip);
             });
             let current = lists.current(flow).map_or("None".to_string(), |d| d.name.clone());
@@ -190,7 +190,7 @@ fn devices_ui(ui: &mut egui::Ui, devices: &AudioDevices, refreshed_at: &mut f64,
             let shown = fit_text(ui, &current, width - 28.0);
             egui::ComboBox::from_id_source(("audio-device", flow as u8))
                 .width(width)
-                .selected_text(egui::RichText::new(shown).color(theme::FG_PRIMARY))
+                .selected_text(egui::RichText::new(shown).color(theme::fg_primary()))
                 .show_ui(ui, |ui| {
                     ui.set_min_width(280.0);
                     if list.is_empty() {
@@ -208,7 +208,7 @@ fn devices_ui(ui: &mut egui::Ui, devices: &AudioDevices, refreshed_at: &mut f64,
     }
     if let Some((text, at)) = message.clone() {
         if now - at < MESSAGE_S {
-            let color = if text.starts_with("Couldn't") { theme::DANGER } else { theme::FG_MUTED };
+            let color = if text.starts_with("Couldn't") { theme::DANGER } else { theme::fg_muted() };
             ui.label(egui::RichText::new(text).size(theme::SIZE_CAPTION).color(color));
         } else {
             *message = None;

@@ -76,7 +76,7 @@ impl XsoImport {
                     }
                 }
                 State::Found { summary } => {
-                    ui.label(egui::RichText::new(format!("XSOverlay found: {summary}.")).color(theme::FG_PRIMARY).size(theme::SIZE_BODY));
+                    ui.label(egui::RichText::new(format!("XSOverlay found: {summary}.")).color(theme::fg_primary()).size(theme::SIZE_BODY));
                     ui.label(theme::caption("Nothing in XSOverlay or SteamVR is changed. RSOverlay's settings are backed up first."));
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {

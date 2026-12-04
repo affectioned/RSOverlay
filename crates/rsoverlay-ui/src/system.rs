@@ -28,7 +28,7 @@ impl SystemCard {
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.add(icon(icons::PULSE, 18.0, crate::theme::FG_MUTED));
+                ui.add(icon(icons::PULSE, 18.0, crate::theme::fg_muted()));
                 ui.add_space(6.0);
                 ui.label(theme::card_title("PC performance"));
                 crate::widgets::popout_button(ui, "PC performance", accent);
@@ -40,7 +40,7 @@ impl SystemCard {
                             egui::RichText::new(format!("{:.0} / {:.0} fps", v.fps, v.hz))
                                 .monospace()
                                 .size(theme::SIZE_CAPTION + 1.0)
-                                .color(if behind { theme::DANGER } else { theme::FG_MUTED }),
+                                .color(if behind { theme::DANGER } else { theme::fg_muted() }),
                         )
                         .on_hover_text("Game frame rate / headset refresh rate (SteamVR)");
                     });
@@ -80,7 +80,7 @@ fn vr_rows(ui: &mut egui::Ui, v: &rsoverlay_core::perf::VrPerf, accent: egui::Co
                 ui.set_width(44.0);
                 ui.label(theme::body_muted(label));
             });
-            ui.label(egui::RichText::new(value).monospace().size(theme::SIZE_CAPTION + 1.0).color(if bad { theme::DANGER } else { theme::FG_PRIMARY }));
+            ui.label(egui::RichText::new(value).monospace().size(theme::SIZE_CAPTION + 1.0).color(if bad { theme::DANGER } else { theme::fg_primary() }));
         })
         .response
         .on_hover_text(tip);
@@ -116,7 +116,7 @@ fn session_rows(ui: &mut egui::Ui, st: &rsoverlay_core::session::SessionStats) -
                 ui.set_width(44.0);
                 ui.label(theme::body_muted(label));
             });
-            ui.label(egui::RichText::new(value).monospace().size(theme::SIZE_CAPTION + 1.0).color(if bad { theme::DANGER } else { theme::FG_PRIMARY }));
+            ui.label(egui::RichText::new(value).monospace().size(theme::SIZE_CAPTION + 1.0).color(if bad { theme::DANGER } else { theme::fg_primary() }));
         })
         .response
         .on_hover_text(tip);
@@ -159,7 +159,7 @@ fn meter(ui: &mut egui::Ui, label: &str, pct: Option<f32>, detail: Option<String
         };
         ui.add_sized(
             egui::vec2(VALUE_W, 18.0),
-            egui::Label::new(egui::RichText::new(text).monospace().size(theme::SIZE_CAPTION + 1.0).color(theme::FG_PRIMARY)),
+            egui::Label::new(egui::RichText::new(text).monospace().size(theme::SIZE_CAPTION + 1.0).color(theme::fg_primary())),
         );
     });
 }

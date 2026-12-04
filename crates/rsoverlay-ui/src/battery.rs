@@ -284,7 +284,7 @@ pub fn card(
     theme::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.add(icon(icons::BATTERY, 18.0, crate::theme::FG_MUTED));
+            ui.add(icon(icons::BATTERY, 18.0, crate::theme::fg_muted()));
             ui.add_space(6.0);
             ui.label(theme::card_title("Battery"));
             crate::widgets::popout_button(ui, "Battery", accent);
@@ -356,7 +356,7 @@ fn row(ui: &mut egui::Ui, r: &BatteryReading, est: Option<Estimate>, warn_pct: u
                 } else {
                     format!("~{} left", format_duration(e.secs))
                 };
-                ui.label(egui::RichText::new(t).size(theme::SIZE_CAPTION + 1.0).color(theme::FG_MUTED));
+                ui.label(egui::RichText::new(t).size(theme::SIZE_CAPTION + 1.0).color(theme::fg_muted()));
             }
         });
     });

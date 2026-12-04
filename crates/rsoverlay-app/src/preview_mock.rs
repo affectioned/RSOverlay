@@ -35,7 +35,7 @@ impl MockApp {
     pub fn paint(self, ui: &egui::Ui, r: Rect) {
         let p = ui.painter_at(r);
         p.rect_filled(r, 10.0, Color32::from_rgb(0x0E, 0x0E, 0x11));
-        p.rect_stroke(r, 10.0, egui::Stroke::new(1.0_f32, theme::STROKE_CARD));
+        p.rect_stroke(r, 10.0, egui::Stroke::new(1.0_f32, theme::stroke_card()));
         match self {
             Self::Editor => editor(&p, r),
             Self::Notes => notes(&p, r),

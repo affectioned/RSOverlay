@@ -250,7 +250,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
         for (slot, (i, (src, label, tip, on))) in shown.into_iter().enumerate() {
             let c = egui::Rect::from_min_size(egui::pos2(r1.left() + slot as f32 * cell, r1.top()), egui::vec2(cell, r1.height()));
             if d.editing {
-                paint_labelled(ui, c.shrink(6.0), src, 24.0, label, theme::FG_PRIMARY, theme::FG_PRIMARY);
+                paint_labelled(ui, c.shrink(6.0), src, 24.0, label, theme::fg_primary(), theme::fg_primary());
                 edits.push((c.shrink(6.0), compact::action_bit(i)));
                 continue;
             }
@@ -282,7 +282,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
         edits.push((r2, compact::LAYOUTS));
         let half = r2.width() * 0.40;
         let sel = egui::Rect::from_min_size(r2.min, egui::vec2(half, r2.height())).shrink(8.0);
-        ui.painter().rect_filled(sel, theme::RADIUS_CONTROL, theme::BG_RAISED);
+        ui.painter().rect_filled(sel, theme::RADIUS_CONTROL, theme::bg_raised());
         let arrow_w = 34.0;
         let prev_r = egui::Rect::from_min_size(sel.min, egui::vec2(arrow_w, sel.height()));
         let next_r = egui::Rect::from_min_size(egui::pos2(sel.right() - arrow_w, sel.top()), egui::vec2(arrow_w, sel.height()));
@@ -293,7 +293,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
             act.slot_delta = 1;
         }
         let label = if d.slot_filled { format!("Slot {}", d.slot + 1) } else { format!("Slot {} · empty", d.slot + 1) };
-        ui.painter().text(sel.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(theme::SIZE_BODY), theme::FG_PRIMARY);
+        ui.painter().text(sel.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(theme::SIZE_BODY), theme::fg_primary());
         let tools = egui::Rect::from_min_max(egui::pos2(r2.left() + half, r2.top()), r2.max).shrink(4.0);
         let tw = tools.width() / 4.0;
         let star = if d.slot_favorite { icons::STAR } else { icons::STAR_OUTLINE };
@@ -306,7 +306,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
         for (i, (src, label, tip, on, enabled)) in tool_defs.into_iter().enumerate() {
             let c = egui::Rect::from_min_size(egui::pos2(tools.left() + i as f32 * tw, tools.top()), egui::vec2(tw, tools.height()));
             if !enabled {
-                paint_labelled(ui, c.shrink(2.0), src, 18.0, label, theme::FG_FAINT, theme::FG_FAINT);
+                paint_labelled(ui, c.shrink(2.0), src, 18.0, label, theme::fg_faint(), theme::fg_faint());
             } else if labelled_button(ui, c.shrink(2.0), src, 18.0, on, label, tip, accent) {
                 act.layout = Some(match i {
                     0 => LayoutAction::ToggleFavorite(d.slot),
@@ -335,7 +335,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
             // lighter on the right so the picture stays vivid (tester:
             // album covers; text got lost on busy ones).
             let mut m = egui::Mesh::default();
-            let (l, rr) = (egui::Color32::from_black_alpha(150), egui::Color32::from_black_alpha(20));
+            let (l, rr) = (theme::scrim(150), theme::scrim(20));
             m.colored_vertex(r.left_top(), l);
             m.colored_vertex(r.right_top(), rr);
             m.colored_vertex(r.right_bottom(), rr);
@@ -350,32 +350,32 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
         let now = Local::now();
         let time = locale::format_time(&now);
         let p = ui.painter();
-        p.text(r3.left_top() + egui::vec2(18.0, 8.0), egui::Align2::LEFT_TOP, time, theme::display(40.0), theme::FG_PRIMARY);
+        p.text(r3.left_top() + egui::vec2(18.0, 8.0), egui::Align2::LEFT_TOP, time, theme::display(40.0), theme::fg_primary());
         p.text(r3.left_top() + egui::vec2(18.0, 60.0), egui::Align2::LEFT_TOP, locale::format_date(&now),
-            egui::FontId::proportional(theme::SIZE_BODY), theme::FG_MUTED);
+            egui::FontId::proportional(theme::SIZE_BODY), theme::fg_muted());
         if has(compact::TIMER) {
             let s = d.session_secs;
             let at = r3.left_top() + egui::vec2(18.0, 82.0);
             let galley = p.layout_no_wrap(format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60),
-                egui::FontId::monospace(theme::SIZE_CAPTION + 2.0), theme::FG_MUTED);
+                egui::FontId::monospace(theme::SIZE_CAPTION + 2.0), theme::fg_muted());
             if d.editing {
                 edits.push((egui::Rect::from_min_size(at - egui::vec2(6.0, 0.0), galley.size() + egui::vec2(60.0, 4.0)), compact::TIMER));
             }
-            p.galley(at, galley, theme::FG_MUTED);
+            p.galley(at, galley, theme::fg_muted());
         }
         }
         if let Some(title) = title {
             let m = egui::Rect::from_min_max(egui::pos2(r3.left() + 10.0, r3.top() + top_h), egui::pos2(r3.right() - 10.0, r3.bottom() - 8.0));
             // Translucent over a background (the cover's wash shows
             // through), solid on plain black.
-            let card = if d.background.is_some() { egui::Color32::from_black_alpha(95) } else { theme::BG_CARD };
+            let card = if d.background.is_some() { theme::scrim(95) } else { theme::bg_card() };
             ui.painter().rect_filled(m, theme::RADIUS_CONTROL, card);
             edits.push((m, compact::MEDIA));
             let text_r = egui::Rect::from_min_max(m.min + egui::vec2(14.0, 6.0), egui::pos2(m.right() - 246.0, m.bottom() - 6.0));
             let tp = ui.painter_at(text_r);
-            tp.text(text_r.left_top(), egui::Align2::LEFT_TOP, title, egui::FontId::proportional(theme::SIZE_BODY), theme::FG_PRIMARY);
+            tp.text(text_r.left_top(), egui::Align2::LEFT_TOP, title, egui::FontId::proportional(theme::SIZE_BODY), theme::fg_primary());
             if let Some(a) = d.artist {
-                tp.text(text_r.left_top() + egui::vec2(0.0, 22.0), egui::Align2::LEFT_TOP, a, egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), theme::FG_MUTED);
+                tp.text(text_r.left_top() + egui::vec2(0.0, 22.0), egui::Align2::LEFT_TOP, a, egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), theme::fg_muted());
             }
             // Volume of the playing app: a slim level bar under the
             // title, - / + buttons, and the stick while pointing at the row.
@@ -383,7 +383,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
             if let Some(v) = d.music_volume {
                 // Level bar under the - / + buttons (clear of the title).
                 let bar = egui::Rect::from_min_size(egui::pos2(vol.left() + 10.0, vol.bottom() - 2.0), egui::vec2(vol.width() - 20.0, 3.0));
-                ui.painter().rect_filled(bar, 1.5, theme::BG_HOVER);
+                ui.painter().rect_filled(bar, 1.5, theme::bg_hover());
                 ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * v.clamp(0.0, 1.0), 3.0)), 1.5, accent);
             }
             let vw = vol.width() / 2.0;
@@ -423,7 +423,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
             let r5 = row(&mut y, 52.0, full.width() * 0.16);
             slab(ui, r5, accent);
             ui.painter().text(r5.center(), egui::Align2::CENTER_CENTER, "Batteries · show when devices report them",
-                egui::FontId::proportional(theme::SIZE_BODY), theme::FG_MUTED);
+                egui::FontId::proportional(theme::SIZE_BODY), theme::fg_muted());
             edits.push((r5, compact::BATTERY));
         } else if has(compact::BATTERY) && !d.batteries.is_empty() {
             // At most three devices per row, so "100% / 10h 40m" always
@@ -445,13 +445,13 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
                 // Charging: a bolt badge on the icon, at any level.
                 if b.charging {
                     let badge = egui::Rect::from_center_size(icon_r.right_bottom() + egui::vec2(-7.0, -2.0), egui::vec2(20.0, 20.0));
-                    ui.painter().circle_filled(badge.center(), 11.0, theme::BG_CARD);
+                    ui.painter().circle_filled(badge.center(), 11.0, theme::bg_card());
                     ui.painter().circle_stroke(badge.center(), 10.0, egui::Stroke::new(1.5_f32, theme::CHARGING));
                     crate::battery::paint_bolt(ui.painter(), badge.shrink2(egui::vec2(4.5, 3.5)), theme::CHARGING);
                 }
                 let bar = egui::Rect::from_min_size(egui::pos2(c.left() + 6.0, c.bottom() - 7.0), egui::vec2(24.0, 4.0));
                 let fill = if b.charging { theme::CHARGING } else { col };
-                ui.painter().rect_filled(bar, 2.0, theme::BG_HOVER);
+                ui.painter().rect_filled(bar, 2.0, theme::bg_hover());
                 ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(24.0 * b.fraction.clamp(0.0, 1.0), 4.0)), 2.0, fill);
                 // Text stays inside its own device's slot (tester: the
                 // battery-life estimate ran into the next device). The
@@ -464,13 +464,13 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
                 match est {
                     Some(e) => {
                         p.text(egui::pos2(x, c.center().y - 8.0), egui::Align2::LEFT_CENTER, pct_txt,
-                            egui::FontId::monospace(theme::SIZE_CAPTION + 1.0), theme::FG_PRIMARY);
+                            egui::FontId::monospace(theme::SIZE_CAPTION + 1.0), theme::fg_primary());
                         p.text(egui::pos2(x, c.center().y + 9.0), egui::Align2::LEFT_CENTER, e,
-                            egui::FontId::monospace(theme::SIZE_CAPTION - 1.0), theme::FG_MUTED);
+                            egui::FontId::monospace(theme::SIZE_CAPTION - 1.0), theme::fg_muted());
                     }
                     None => {
                         p.text(egui::pos2(x, c.center().y), egui::Align2::LEFT_CENTER, pct_txt,
-                            egui::FontId::monospace(theme::SIZE_CAPTION + 1.0), theme::FG_PRIMARY);
+                            egui::FontId::monospace(theme::SIZE_CAPTION + 1.0), theme::fg_primary());
                     }
                 }
             }
@@ -500,7 +500,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
                     let resp = ui.interact(c, ui.id().with("wrist-alerts"), egui::Sense::click()).on_hover_text("Open notifications");
                     let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
                     if hover > 0.0 {
-                        ui.painter().rect_filled(c, theme::RADIUS_CONTROL, theme::BG_RAISED.gamma_multiply(hover));
+                        ui.painter().rect_filled(c, theme::RADIUS_CONTROL, theme::bg_raised().gamma_multiply(hover));
                     }
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         act.open_page = Some(Page::Notifications);
@@ -510,7 +510,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
                 // Two-line chips (frames) use the smaller size.
                 let size = if text.contains('\n') { theme::SIZE_CAPTION } else { theme::SIZE_CAPTION + 1.0 };
                 ui.painter_at(c).text(egui::pos2(c.left() + 34.0, c.center().y), egui::Align2::LEFT_CENTER, text,
-                    egui::FontId::proportional(size), theme::FG_PRIMARY);
+                    egui::FontId::proportional(size), theme::fg_primary());
             }
         }
 
@@ -544,21 +544,21 @@ fn edit_overlays(ctx: &egui::Context, items: &[(egui::Rect, u32)], compact: u32,
                 .on_hover_text(if on { "Shown on the compact wrist — tap to hide" } else { "Hidden on the compact wrist — tap to show" });
             let p = ui.painter();
             if !on {
-                p.rect_filled(r, theme::RADIUS_CONTROL, egui::Color32::from_black_alpha(190));
+                p.rect_filled(r, theme::RADIUS_CONTROL, theme::scrim(190));
             }
-            let stroke = if on { egui::Stroke::new(2.0_f32, accent) } else { egui::Stroke::new(1.0_f32, theme::FG_FAINT) };
-            p.rect_stroke(r, theme::RADIUS_CONTROL, if resp.hovered() { egui::Stroke::new(2.5_f32, theme::FG_PRIMARY) } else { stroke });
+            let stroke = if on { egui::Stroke::new(2.0_f32, accent) } else { egui::Stroke::new(1.0_f32, theme::fg_faint()) };
+            p.rect_stroke(r, theme::RADIUS_CONTROL, if resp.hovered() { egui::Stroke::new(2.5_f32, theme::fg_primary()) } else { stroke });
             if r.width() < 200.0 {
                 // Narrow action cells: a dot, so the label doesn't hit the icon.
                 let c = r.right_top() + egui::vec2(-8.0, 8.0);
                 if on {
                     p.circle_filled(c, 3.5, accent);
                 } else {
-                    p.circle_stroke(c, 3.0, egui::Stroke::new(1.5_f32, theme::FG_MUTED));
+                    p.circle_stroke(c, 3.0, egui::Stroke::new(1.5_f32, theme::fg_muted()));
                 }
             } else {
                 p.text(r.right_top() + egui::vec2(-8.0, 5.0), egui::Align2::RIGHT_TOP, if on { "Shown" } else { "Hidden" },
-                    egui::FontId::proportional(theme::SIZE_CAPTION - 1.0), if on { accent } else { theme::FG_MUTED });
+                    egui::FontId::proportional(theme::SIZE_CAPTION - 1.0), if on { accent } else { theme::fg_muted() });
             }
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 flip = Some(bit);
@@ -566,7 +566,7 @@ fn edit_overlays(ctx: &egui::Context, items: &[(egui::Rect, u32)], compact: u32,
         }
         let resp = ui.interact(done, egui::Id::new("wrist-edit-done"), egui::Sense::click()).on_hover_text("Finish editing the compact wrist");
         if resp.hovered() {
-            ui.painter().rect_stroke(done, theme::RADIUS_CONTROL, egui::Stroke::new(2.5_f32, theme::FG_PRIMARY));
+            ui.painter().rect_stroke(done, theme::RADIUS_CONTROL, egui::Stroke::new(2.5_f32, theme::fg_primary()));
         }
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             done_clicked = true;
@@ -629,22 +629,22 @@ fn chip_content(bit: u32, d: &WristData, accent: egui::Color32) -> (u32, String,
                 };
                 (bit, text, icons::GAUGE, if bad { theme::DANGER } else { accent })
             }
-            None => (bit, "VR fps --".into(), icons::GAUGE, theme::FG_MUTED),
+            None => (bit, "VR fps --".into(), icons::GAUGE, theme::fg_muted()),
         },
         compact::FRAME => match d.vr_perf {
             Some(v) => {
                 let over = v.cpu_ms.max(v.gpu_ms) > v.budget_ms;
                 (bit, format!("CPU {:.1} · GPU {:.1} ms", v.cpu_ms, v.gpu_ms), icons::PULSE, if over { theme::DANGER } else { accent })
             }
-            None => (bit, "Frame time --".into(), icons::PULSE, theme::FG_MUTED),
+            None => (bit, "Frame time --".into(), icons::PULSE, theme::fg_muted()),
         },
         compact::TURNS => match d.session.and_then(|s| s.turns) {
             Some(t) => (bit, rsoverlay_core::session::format_turns(t), icons::ROTATE, if t.abs() >= TWIST_WARN_TURNS { theme::DANGER } else { accent }),
-            None => (bit, "Cable turns --".into(), icons::ROTATE, theme::FG_MUTED),
+            None => (bit, "Cable turns --".into(), icons::ROTATE, theme::fg_muted()),
         },
         compact::WALKED => match d.session {
             Some(s) => (bit, format!("Walked {}", rsoverlay_core::session::format_distance(s.walked_m)), icons::WALK, accent),
-            None => (bit, "Walked --".into(), icons::WALK, theme::FG_MUTED),
+            None => (bit, "Walked --".into(), icons::WALK, theme::fg_muted()),
         },
         compact::FRAMES => match d.session.and_then(|s| s.frames) {
             Some(f) => {
@@ -652,7 +652,7 @@ fn chip_content(bit: u32, d: &WristData, accent: egui::Color32) -> (u32, String,
                 let text = format!("{} dropped\n{} reprojected", f.dropped, if rp < 10.0 { format!("{rp:.1}%") } else { format!("{rp:.0}%") });
                 (bit, text, icons::GAUGE, if f.pct(f.dropped) > 1.0 || rp > 10.0 { theme::DANGER } else { accent })
             }
-            None => (bit, "Dropped frames --".into(), icons::GAUGE, theme::FG_MUTED),
+            None => (bit, "Dropped frames --".into(), icons::GAUGE, theme::fg_muted()),
         },
         compact::RAM => {
             let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
@@ -669,7 +669,7 @@ fn chip_content(bit: u32, d: &WristData, accent: egui::Color32) -> (u32, String,
                 1 => "1 alert".to_string(),
                 n => format!("{n} alerts"),
             };
-            (bit, text, icons::BELL, if d.unread > 0 { accent } else { theme::FG_MUTED })
+            (bit, text, icons::BELL, if d.unread > 0 { accent } else { theme::fg_muted() })
         }
     }
 }
@@ -694,11 +694,11 @@ fn labelled_button(
     let resp = ui.interact(r, ui.id().with(tip), egui::Sense::click()).on_hover_text(tip);
     let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
     if hover > 0.0 || on {
-        let fill = if on { theme::BG_RAISED } else { theme::BG_RAISED.gamma_multiply(hover) };
+        let fill = if on { theme::bg_raised() } else { theme::bg_raised().gamma_multiply(hover) };
         ui.painter().rect_filled(r, theme::RADIUS_CONTROL, fill);
     }
-    let icon_tint = if on { accent } else { motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover) };
-    let text_tint = motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover.max(if on { 1.0 } else { 0.0 }));
+    let icon_tint = if on { accent } else { motion::mix(theme::fg_muted(), theme::fg_primary(), hover) };
+    let text_tint = motion::mix(theme::fg_muted(), theme::fg_primary(), hover.max(if on { 1.0 } else { 0.0 }));
     paint_labelled(ui, r, src, size, label, icon_tint, text_tint);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
@@ -707,7 +707,7 @@ fn labelled_button(
 /// dimmed (and inert) when Windows has no recording device.
 fn mic_button(ui: &mut egui::Ui, r: egui::Rect, mic: Option<MicShown>, accent: egui::Color32) -> bool {
     let Some(m) = mic else {
-        paint_labelled(ui, r, icons::MIC, 24.0, "Mic", theme::FG_FAINT, theme::FG_FAINT);
+        paint_labelled(ui, r, icons::MIC, 24.0, "Mic", theme::fg_faint(), theme::fg_faint());
         ui.interact(r, ui.id().with("mic-none"), egui::Sense::hover()).on_hover_text("No microphone found");
         return false;
     };
@@ -721,12 +721,12 @@ fn mic_button(ui: &mut egui::Ui, r: egui::Rect, mic: Option<MicShown>, accent: e
     let resp = ui.interact(r, ui.id().with("mic-button"), egui::Sense::click()).on_hover_text(tip);
     let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
     if hover > 0.0 || m.muted {
-        let fill = if m.muted { theme::BG_RAISED } else { theme::BG_RAISED.gamma_multiply(hover) };
+        let fill = if m.muted { theme::bg_raised() } else { theme::bg_raised().gamma_multiply(hover) };
         ui.painter().rect_filled(r, theme::RADIUS_CONTROL, fill);
     }
-    let tint = if m.muted { theme::DANGER } else { motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover) };
+    let tint = if m.muted { theme::DANGER } else { motion::mix(theme::fg_muted(), theme::fg_primary(), hover) };
     let _ = accent;
-    paint_labelled(ui, r, src, 24.0, label, tint, if m.muted { theme::FG_PRIMARY } else { motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover) });
+    paint_labelled(ui, r, src, 24.0, label, tint, if m.muted { theme::fg_primary() } else { motion::mix(theme::fg_muted(), theme::fg_primary(), hover) });
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -751,9 +751,9 @@ fn icon_button(ui: &mut egui::Ui, r: egui::Rect, src: egui::ImageSource<'static>
     let resp = ui.interact(r, ui.id().with(tip), egui::Sense::click()).on_hover_text(tip);
     let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
     if hover > 0.0 || on {
-        ui.painter().rect_filled(r, theme::RADIUS_CONTROL, theme::BG_RAISED.gamma_multiply(if on { 1.0 } else { hover }));
+        ui.painter().rect_filled(r, theme::RADIUS_CONTROL, theme::bg_raised().gamma_multiply(if on { 1.0 } else { hover }));
     }
-    let tint = if on { accent } else { motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover) };
+    let tint = if on { accent } else { motion::mix(theme::fg_muted(), theme::fg_primary(), hover) };
     icon(src, size, tint).paint_at(ui, egui::Rect::from_center_size(r.center(), egui::vec2(size, size)));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
@@ -762,9 +762,9 @@ fn glyph_button(ui: &mut egui::Ui, r: egui::Rect, g: crate::glyphs::Glyph, tip: 
     let resp = ui.interact(r, ui.id().with(tip), egui::Sense::click()).on_hover_text(tip);
     let hover = motion::toggle(ui.ctx(), resp.id, resp.hovered(), motion::FAST);
     if hover > 0.0 {
-        ui.painter().rect_filled(r, theme::RADIUS_CONTROL, theme::BG_HOVER.gamma_multiply(hover));
+        ui.painter().rect_filled(r, theme::RADIUS_CONTROL, theme::bg_hover().gamma_multiply(hover));
     }
-    crate::glyphs::draw(ui.painter(), g, r.center(), 14.0, motion::mix(theme::FG_MUTED, theme::FG_PRIMARY, hover));
+    crate::glyphs::draw(ui.painter(), g, r.center(), 14.0, motion::mix(theme::fg_muted(), theme::fg_primary(), hover));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 

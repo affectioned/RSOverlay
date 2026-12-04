@@ -63,6 +63,8 @@ pub struct TestHooks {
     pub vr_keyboard: bool,
     pub search: Option<String>,
     pub scene: Option<String>,
+    /// `--theme`: overrides the saved theme for this run.
+    pub theme: Option<String>,
 }
 
 /// Apply CLI overrides to a default Placement. Any field not overridden
@@ -108,6 +110,7 @@ pub fn seed_dev_view(
     if let Some(c) = parse_hex_color(&cfg.appearance.accent_hex) {
         dev.accent = c;
     }
+    rsoverlay_ui::theme::set_mode(rsoverlay_ui::theme::Mode::from_key(&cfg.appearance.theme));
     dev.show_mirror = cfg.appearance.show_mirror;
     dev.show_media = cfg.appearance.show_media;
     dev.show_chat = cfg.appearance.show_chat;
@@ -379,6 +382,7 @@ pub fn config_from_dev_view(
         dev.accent.g(),
         dev.accent.b()
     );
+    out.appearance.theme = rsoverlay_ui::theme::mode().key().into();
     out.appearance.show_mirror = dev.show_mirror;
     out.appearance.show_media = dev.show_media;
     out.appearance.show_chat = dev.show_chat;
@@ -1545,7 +1549,11 @@ impl BlitPipeline {
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    load: wgpu::LoadOp::Clear({
+                        // Letterbox in the theme's background.
+                        let c = egui::Rgba::from(rsoverlay_ui::theme::bg_root());
+                        wgpu::Color { r: c.r() as f64, g: c.g() as f64, b: c.b() as f64, a: 1.0 }
+                    }),
                     store: wgpu::StoreOp::Store,
                 },
             })],

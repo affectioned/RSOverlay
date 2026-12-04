@@ -219,6 +219,10 @@ struct Args {
     /// wrist-compact / wrist-expanded (keys 1-6 switch live).
     #[arg(long, value_name = "PRESET")]
     scene: Option<String>,
+
+    /// Colour theme for this run only (amoled / dark / light; not saved).
+    #[arg(long, value_name = "THEME")]
+    theme: Option<String>,
 }
 
 fn parse_vec3(s: &str) -> Result<(f32, f32, f32), String> {
@@ -559,6 +563,7 @@ fn run_main() -> Result<()> {
         vr_keyboard: args.vr_keyboard,
         search: args.search.clone(),
         scene: args.scene.clone(),
+        theme: args.theme.clone(),
     };
 
     let result = match mode {

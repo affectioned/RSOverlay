@@ -44,7 +44,7 @@ impl MacroDeck {
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.add(crate::icons::icon(crate::icons::PULSE, 18.0, crate::theme::FG_MUTED));
+                ui.add(crate::icons::icon(crate::icons::PULSE, 18.0, crate::theme::fg_muted()));
                 ui.add_space(6.0);
                 ui.label(theme::card_title("Macros"));
                 crate::widgets::popout_button(ui, "Macros", accent);
@@ -54,7 +54,7 @@ impl MacroDeck {
                         .color(if self.editing {
                             accent
                         } else {
-                            theme::FG_MUTED
+                            theme::fg_muted()
                         })
                         .size(theme::SIZE_CAPTION)
                         .extra_letter_spacing(1.0);
@@ -71,7 +71,7 @@ impl MacroDeck {
             }
             if let Some((msg, ok, _)) = &self.status {
                 ui.add_space(4.0);
-                let color = if *ok { theme::FG_MUTED } else { theme::DANGER };
+                let color = if *ok { theme::fg_muted() } else { theme::DANGER };
                 ui.label(
                     egui::RichText::new(msg)
                         .size(theme::SIZE_CAPTION)
@@ -95,9 +95,9 @@ impl MacroDeck {
                     let parsed = e.keys.parse::<Shortcut>();
                     let enabled = injector.is_some() && parsed.is_ok();
                     let btn = egui::Button::new(egui::RichText::new(&e.label).color(if enabled {
-                        theme::FG_PRIMARY
+                        theme::fg_primary()
                     } else {
-                        theme::FG_MUTED
+                        theme::fg_muted()
                     }))
                     .min_size(egui::vec2(w, 34.0))
                     .stroke(egui::Stroke::new(
@@ -149,14 +149,14 @@ impl MacroDeck {
                         .text_color(if err.is_some() {
                             theme::DANGER
                         } else {
-                            theme::FG_PRIMARY
+                            theme::fg_primary()
                         }),
                 );
                 if let Some(err) = err {
                     resp.on_hover_text(err.to_string());
                 }
                 if ui
-                    .button(egui::RichText::new("×").color(theme::FG_MUTED))
+                    .button(egui::RichText::new("×").color(theme::fg_muted()))
                     .on_hover_text("Remove")
                     .clicked()
                 {
@@ -185,7 +185,7 @@ impl MacroDeck {
             ui.label(
                 egui::RichText::new("tip: bind OBS scenes to f13–f24")
                     .size(theme::SIZE_CAPTION)
-                    .color(theme::FG_MUTED),
+                    .color(theme::fg_muted()),
             );
         });
     }

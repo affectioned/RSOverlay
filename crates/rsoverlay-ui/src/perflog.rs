@@ -147,23 +147,23 @@ fn row(ui: &mut egui::Ui, s: &Summary, open: bool) -> bool {
     use egui::{Align2, FontId};
     let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), egui::Sense::click());
     if open || r.hovered() {
-        ui.painter().rect_filled(rect, 8.0, theme::BG_RAISED);
+        ui.painter().rect_filled(rect, 8.0, theme::bg_raised());
     }
     let right = ui.painter().with_clip_rect(rect).text(
         rect.right_center() - egui::vec2(8.0, 0.0),
         Align2::RIGHT_CENTER,
         format!("{:.0} fps · 1% low {:.0}", s.fps, s.fps_low),
         FontId::monospace(theme::SIZE_CAPTION + 1.0),
-        if s.held_back_by().is_some() { theme::DANGER } else { theme::FG_PRIMARY },
+        if s.held_back_by().is_some() { theme::DANGER } else { theme::fg_primary() },
     );
     let left = ui.painter().with_clip_rect(egui::Rect::from_min_max(rect.min, egui::pos2(right.left() - 8.0, rect.bottom())));
-    left.text(rect.left_top() + egui::vec2(8.0, 4.0), Align2::LEFT_TOP, &s.game, FontId::proportional(theme::SIZE_BODY), theme::FG_PRIMARY);
+    left.text(rect.left_top() + egui::vec2(8.0, 4.0), Align2::LEFT_TOP, &s.game, FontId::proportional(theme::SIZE_BODY), theme::fg_primary());
     left.text(
         rect.left_bottom() + egui::vec2(8.0, -4.0),
         Align2::LEFT_BOTTOM,
         format!("{} · {}", local(s.start, "%d %b %H:%M"), duration(s.secs)),
         FontId::proportional(theme::SIZE_CAPTION + 1.0),
-        theme::FG_MUTED,
+        theme::fg_muted(),
     );
     r.clicked()
 }
@@ -171,7 +171,7 @@ fn row(ui: &mut egui::Ui, s: &Summary, open: bool) -> bool {
 /// The open session; true when Delete was pressed.
 fn details(ui: &mut egui::Ui, s: &Summary, accent: egui::Color32) -> bool {
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), egui::Sense::hover());
-    ui.painter().rect_filled(r, 8.0, theme::BG_RAISED);
+    ui.painter().rect_filled(r, 8.0, theme::bg_raised());
     let inner = r.shrink(8.0);
     let top = s.graph.iter().copied().fold(s.hz.max(1.0), f32::max) * 1.05;
     let y = |v: f32| inner.bottom() - inner.height() * (v / top).clamp(0.0, 1.0);
@@ -186,14 +186,14 @@ fn details(ui: &mut egui::Ui, s: &Summary, accent: egui::Color32) -> bool {
         egui::Align2::LEFT_BOTTOM,
         format!("fps over time, line = {:.0} Hz", s.hz),
         egui::FontId::proportional(theme::SIZE_CAPTION),
-        theme::FG_MUTED,
+        theme::fg_muted(),
     );
     ui.add_space(4.0);
     let line = |ui: &mut egui::Ui, k: &str, v: String, bad: bool, tip: &str| {
         ui.horizontal(|ui| {
             ui.label(theme::body_muted(k));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(v).monospace().size(theme::SIZE_CAPTION + 1.0).color(if bad { theme::DANGER } else { theme::FG_PRIMARY }));
+                ui.label(egui::RichText::new(v).monospace().size(theme::SIZE_CAPTION + 1.0).color(if bad { theme::DANGER } else { theme::fg_primary() }));
             });
         })
         .response

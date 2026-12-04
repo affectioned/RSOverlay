@@ -1150,12 +1150,12 @@ impl DevView {
         if ctx.style().visuals.selection.bg_fill != accent {
             ctx.style_mut(|st| {
                 st.visuals.selection.bg_fill = accent;
-                st.visuals.selection.stroke.color = theme::BG_ROOT;
+                st.visuals.selection.stroke.color = theme::bg_root();
             });
         }
         let mut name = None;
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(theme::BG_ROOT).inner_margin(egui::Margin::same(16.0)))
+            .frame(egui::Frame::none().fill(theme::bg_root()).inner_margin(egui::Margin::same(16.0)))
             .show(ctx, |ui| {
                 name = match index {
                     0 => {
@@ -1394,7 +1394,7 @@ impl DevView {
         if ctx.style().visuals.selection.bg_fill != accent {
             ctx.style_mut(|st| {
                 st.visuals.selection.bg_fill = accent;
-                st.visuals.selection.stroke.color = theme::BG_ROOT;
+                st.visuals.selection.stroke.color = theme::bg_root();
             });
         }
         if self.page == crate::shell::Page::Notifications {
@@ -1417,7 +1417,7 @@ impl DevView {
             theme::surface(&bg, slab, 24.0);
             egui::Frame::none()
         } else {
-            egui::Frame::none().fill(theme::BG_ROOT)
+            egui::Frame::none().fill(theme::bg_root())
         };
         // VR: the same bottom bar every floating panel has (dock + close).
         if self.dock_layout {
@@ -1428,13 +1428,13 @@ impl DevView {
                     let top = ui.max_rect().top() - 4.0;
                     ui.painter().line_segment(
                         [egui::pos2(ui.max_rect().left(), top), egui::pos2(ui.max_rect().right(), top)],
-                        egui::Stroke::new(1.0_f32, theme::STROKE_CARD),
+                        egui::Stroke::new(1.0_f32, theme::stroke_card()),
                     );
                     ui.horizontal(|ui| {
                         ui.set_height(40.0);
-                        ui.label(egui::RichText::new(format!("RSOverlay · {}", self.page.label())).color(theme::FG_MUTED).size(theme::SIZE_BODY));
+                        ui.label(egui::RichText::new(format!("RSOverlay · {}", self.page.label())).color(theme::fg_muted()).size(theme::SIZE_BODY));
                         // Version in view, so screenshots in bug reports carry it.
-                        ui.label(egui::RichText::new(rsoverlay_core::update::CURRENT).color(theme::FG_FAINT).size(theme::SIZE_CAPTION));
+                        ui.label(egui::RichText::new(rsoverlay_core::update::CURRENT).color(theme::fg_faint()).size(theme::SIZE_CAPTION));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (dock, close, pin) = crate::window_panel::dock_controls_with(ui, self.dash_attach, Some(self.dash_pinned), crate::window_panel::PIN_TIPS_DASHBOARD, accent);
                             self.dash_pinned ^= pin;
@@ -1519,7 +1519,7 @@ impl DevView {
                 // offscreen layer.
                 if enter < 1.0 {
                     let a = ((1.0 - enter) * 255.0) as u8;
-                    ui.painter().rect_filled(ui.max_rect().expand(4.0), 0.0, egui::Color32::from_black_alpha(a));
+                    ui.painter().rect_filled(ui.max_rect().expand(4.0), 0.0, theme::scrim(a));
                 }
             });
 
@@ -1795,7 +1795,7 @@ fn sync_card(ui: &mut egui::Ui, enabled: &mut bool, line: &str, accent: egui::Co
             "While the Frame streams your PC, both copies of RSOverlay find each other on your home network and keep your preferences the same (theme, wrist buttons, keyboard, notifications, laser and more). Windows, capture, audio devices and performance settings stay per device. Nothing leaves your network.",
         );
         ui.add_space(4.0);
-        ui.label(egui::RichText::new(if line.is_empty() { "Not connected" } else { line }).size(theme::SIZE_CAPTION + 1.0).color(theme::FG_MUTED));
+        ui.label(egui::RichText::new(if line.is_empty() { "Not connected" } else { line }).size(theme::SIZE_CAPTION + 1.0).color(theme::fg_muted()));
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
     });
 }
@@ -1850,9 +1850,9 @@ fn discord_card(ui: &mut egui::Ui, on: &mut bool, share: &mut rsoverlay_core::co
             });
         });
         let (text, color) = match status {
-            Status::Unavailable => ("Not available in this build", theme::FG_FAINT),
-            Status::Off => ("Off", theme::FG_MUTED),
-            Status::Waiting => ("Waiting for Discord — is the desktop app running?", theme::FG_MUTED),
+            Status::Unavailable => ("Not available in this build", theme::fg_faint()),
+            Status::Off => ("Off", theme::fg_muted()),
+            Status::Waiting => ("Waiting for Discord — is the desktop app running?", theme::fg_muted()),
             Status::Connected => ("Connected — showing on your profile", accent),
         };
         ui.label(egui::RichText::new(text).size(theme::SIZE_CAPTION + 1.0).color(color));
@@ -1872,7 +1872,7 @@ struct ResetOut {
 /// One two-step red button: the first tap arms it (for four seconds), the
 /// second confirms. Returns true on the confirming tap.
 fn two_step_button(ui: &mut egui::Ui, armed_at: &mut Option<f64>, now: f64, width: f32, idle: &str, armed: &str, hover: &str) -> bool {
-    let (label, color) = if armed_at.is_some() { (armed, theme::DANGER) } else { (idle, theme::FG_PRIMARY) };
+    let (label, color) = if armed_at.is_some() { (armed, theme::DANGER) } else { (idle, theme::fg_primary()) };
     let btn = egui::Button::new(egui::RichText::new(label).color(color)).min_size(egui::vec2(width, 36.0));
     let mut confirmed = false;
     if ui.add(btn).on_hover_text(hover).clicked() {
@@ -1976,7 +1976,7 @@ fn accessibility_card(ui: &mut egui::Ui, steady: &mut f32, scale: &mut f32, lase
         .on_hover_text("Size of the laser cursor and beam");
         ui.checkbox(reduce_motion, "Reduce motion").on_hover_text("Make page, toast and highlight transitions instant");
         ui.label(egui::RichText::new("Moving/resizing a panel always shows an accent outline + size readout, with a haptic tick on grab and release.")
-            .size(theme::SIZE_CAPTION + 1.0).color(theme::FG_MUTED));
+            .size(theme::SIZE_CAPTION + 1.0).color(theme::fg_muted()));
     });
 }
 
@@ -1990,7 +1990,7 @@ fn vr_card(ui: &mut egui::Ui, left_handed: &mut bool, clip: &mut f32, wrist_opac
             ui.label(theme::body_muted("Laser hand"));
             for (lh, label) in [(false, "Right"), (true, "Left")] {
                 let sel = *left_handed == lh;
-                if ui.selectable_label(sel, egui::RichText::new(label).color(if sel { theme::BG_ROOT } else { theme::FG_MUTED })).clicked() {
+                if ui.selectable_label(sel, egui::RichText::new(label).color(if sel { theme::bg_root() } else { theme::fg_muted() })).clicked() {
                     *left_handed = lh;
                 }
             }
@@ -2147,7 +2147,7 @@ fn vr_panels_card(
             ] {
                 let sel = (*render_scale - v).abs() < 0.01;
                 if ui
-                    .selectable_label(sel, egui::RichText::new(label).color(if sel { theme::BG_ROOT } else { theme::FG_MUTED }))
+                    .selectable_label(sel, egui::RichText::new(label).color(if sel { theme::bg_root() } else { theme::fg_muted() }))
                     .on_hover_text(tip)
                     .clicked()
                 {
@@ -2172,7 +2172,7 @@ fn vr_panels_card(
             ] {
                 let sel = *size_keep == v;
                 if ui
-                    .selectable_label(sel, egui::RichText::new(label).color(if sel { theme::BG_ROOT } else { theme::FG_MUTED }))
+                    .selectable_label(sel, egui::RichText::new(label).color(if sel { theme::bg_root() } else { theme::fg_muted() }))
                     .on_hover_text(tip)
                     .clicked()
                 {
@@ -2204,7 +2204,7 @@ fn wrist_look_card(
                 ui.label(theme::body_muted(label));
                 for (slug, text) in table {
                     let sel = value.as_str() == *slug;
-                    if ui.selectable_label(sel, egui::RichText::new(*text).color(if sel { theme::BG_ROOT } else { theme::FG_MUTED })).clicked() {
+                    if ui.selectable_label(sel, egui::RichText::new(*text).color(if sel { theme::bg_root() } else { theme::fg_muted() })).clicked() {
                         *value = slug.to_string();
                     }
                 }
@@ -2487,7 +2487,7 @@ fn voice_typing(ui: &mut egui::Ui, kb: &mut KeyboardPrefs) {
         ] {
             let sel = kb.voice_model == v;
             if ui
-                .selectable_label(sel, egui::RichText::new(label).color(if sel { theme::BG_ROOT } else { theme::FG_MUTED }))
+                .selectable_label(sel, egui::RichText::new(label).color(if sel { theme::bg_root() } else { theme::fg_muted() }))
                 .on_hover_text(tip)
                 .clicked()
             {
@@ -2503,7 +2503,7 @@ fn voice_typing(ui: &mut egui::Ui, kb: &mut KeyboardPrefs) {
         ] {
             let sel = kb.voice_compute == v;
             if ui
-                .selectable_label(sel, egui::RichText::new(label).color(if sel { theme::BG_ROOT } else { theme::FG_MUTED }))
+                .selectable_label(sel, egui::RichText::new(label).color(if sel { theme::bg_root() } else { theme::fg_muted() }))
                 .on_hover_text(tip)
                 .clicked()
             {
@@ -2558,7 +2558,7 @@ fn microphone_card(ui: &mut egui::Ui, cfg: &mut rsoverlay_core::config::MicCfg, 
                 (MicMode::HoldToMute, "Push-to-mute: the mic is live except while you hold the Mic binding. Clicking the wrist button keeps it muted until you click again. When RSOverlay closes, the mic goes back to how it was before."),
             ] {
                 let sel = cfg.mode == m;
-                if ui.selectable_label(sel, egui::RichText::new(m.label()).color(if sel { theme::BG_ROOT } else { theme::FG_MUTED })).on_hover_text(tip).clicked() {
+                if ui.selectable_label(sel, egui::RichText::new(m.label()).color(if sel { theme::bg_root() } else { theme::fg_muted() })).on_hover_text(tip).clicked() {
                     cfg.mode = m;
                 }
             }
@@ -2577,7 +2577,7 @@ fn microphone_card(ui: &mut egui::Ui, cfg: &mut rsoverlay_core::config::MicCfg, 
                     egui::TextEdit::singleline(&mut cfg.discord_keys)
                         .desired_width(150.0)
                         .hint_text("ctrl+shift+f13")
-                        .text_color(if err.is_some() { theme::DANGER } else { theme::FG_PRIMARY }),
+                        .text_color(if err.is_some() { theme::DANGER } else { theme::fg_primary() }),
                 );
                 if let Some(e) = &err {
                     resp.on_hover_text(e.to_string());
@@ -2932,7 +2932,7 @@ fn media_card(ui: &mut egui::Ui, info: Option<&MediaInfo>, accent: egui::Color32
 fn media_controls(ui: &mut egui::Ui, playing: bool, accent: egui::Color32) {
     ui.horizontal(|ui| {
         let btn = |src, size: f32, tint, w: f32| egui::Button::image(icons::icon(src, size, tint)).min_size(egui::vec2(w, 32.0));
-        if ui.add(btn(icons::PREV, 14.0, theme::FG_PRIMARY, 36.0)).on_hover_text("Previous track").clicked() {
+        if ui.add(btn(icons::PREV, 14.0, theme::fg_primary(), 36.0)).on_hover_text("Previous track").clicked() {
             media::send(MediaCommand::Previous);
         }
         let play_pause = if playing { icons::PAUSE } else { icons::PLAY };
@@ -2943,7 +2943,7 @@ fn media_controls(ui: &mut egui::Ui, playing: bool, accent: egui::Color32) {
         {
             media::send(MediaCommand::PlayPause);
         }
-        if ui.add(btn(icons::NEXT, 14.0, theme::FG_PRIMARY, 36.0)).on_hover_text("Next track").clicked() {
+        if ui.add(btn(icons::NEXT, 14.0, theme::fg_primary(), 36.0)).on_hover_text("Next track").clicked() {
             media::send(MediaCommand::Next);
         }
     });
@@ -2956,7 +2956,7 @@ pub(crate) fn card_header(
     accent: egui::Color32,
 ) {
     ui.horizontal(|ui| {
-        ui.add(icon(source, 18.0, crate::theme::FG_MUTED));
+        ui.add(icon(source, 18.0, crate::theme::fg_muted()));
         ui.add_space(6.0);
         ui.label(theme::card_title(label));
         crate::widgets::popout_button(ui, label, accent);
@@ -2991,14 +2991,14 @@ fn performance_card(
             for (c, (k, v)) in cols.iter_mut().zip(tiles) {
                 c.vertical_centered(|ui| {
                     ui.label(egui::RichText::new(v).size(20.0).strong().color(accent));
-                    ui.label(egui::RichText::new(k).size(theme::SIZE_CAPTION + 1.0).color(theme::FG_MUTED));
+                    ui.label(egui::RichText::new(k).size(theme::SIZE_CAPTION + 1.0).color(theme::fg_muted()));
                 });
             }
         });
         ui.add_space(8.0);
         // Frame-time sparkline (last ~2 s of frames).
         let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::hover());
-        ui.painter().rect_filled(r, 8.0, crate::theme::BG_RAISED);
+        ui.painter().rect_filled(r, 8.0, crate::theme::bg_raised());
         if hist.len() > 1 {
             let top = hist.iter().copied().fold(1.0_f32, f32::max);
             let pts: Vec<egui::Pos2> = hist
@@ -3013,7 +3013,7 @@ fn performance_card(
                 .collect();
             ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.5_f32, accent)));
             ui.painter().text(r.right_top() + egui::vec2(-8.0, 6.0), egui::Align2::RIGHT_TOP, format!("peak {top:.1} ms"),
-                egui::FontId::monospace(theme::SIZE_CAPTION), theme::FG_MUTED);
+                egui::FontId::monospace(theme::SIZE_CAPTION), theme::fg_muted());
         }
         ui.add_space(8.0);
         for badge in [
@@ -3024,7 +3024,7 @@ fn performance_card(
             ui.horizontal_top(|ui| {
                 ui.painter().circle_filled(ui.cursor().min + egui::vec2(4.0, 9.0), 3.0, accent);
                 ui.add_space(14.0);
-                ui.add(egui::Label::new(egui::RichText::new(badge).size(theme::SIZE_CAPTION + 2.0).color(theme::FG_PRIMARY)).wrap(true));
+                ui.add(egui::Label::new(egui::RichText::new(badge).size(theme::SIZE_CAPTION + 2.0).color(theme::fg_primary())).wrap(true));
             });
         }
         ui.add_space(6.0);
@@ -3055,7 +3055,7 @@ fn placement_card(ui: &mut egui::Ui, p: &mut Placement, accent: egui::Color32) {
             for a in [Anchor::Wrist, Anchor::Hmd, Anchor::World] {
                 let selected = p.anchor == a;
                 let label = egui::RichText::new(a.label())
-                    .color(if selected { theme::BG_ROOT } else { theme::FG_MUTED });
+                    .color(if selected { theme::bg_root() } else { theme::fg_muted() });
                 if ui.selectable_label(selected, label).clicked() {
                     p.anchor = a;
                 }
@@ -3108,7 +3108,7 @@ fn history_card(
                     egui::Button::new(
                         egui::RichText::new("Clear all")
                             .color(if history.is_empty() {
-                                theme::FG_MUTED
+                                theme::fg_muted()
                             } else {
                                 accent
                             })
@@ -3172,14 +3172,14 @@ fn history_entry_row(ui: &mut egui::Ui, entry: &HistoryEntry, muted: &[String]) 
                 ui.label(
                     egui::RichText::new(&entry.n.title)
                         .strong()
-                        .color(theme::FG_PRIMARY),
+                        .color(theme::fg_primary()),
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     egui::RichText::new(rel)
                         .size(theme::SIZE_CAPTION)
-                        .color(theme::FG_MUTED),
+                        .color(theme::fg_muted()),
                 );
                 if !app.is_empty() && !muted.iter().any(|m| m == app) {
                     mute = ui
@@ -3188,7 +3188,7 @@ fn history_entry_row(ui: &mut egui::Ui, entry: &HistoryEntry, muted: &[String]) 
                         .clicked();
                 }
                 if !app.is_empty() {
-                    ui.label(egui::RichText::new(app).size(theme::SIZE_CAPTION).color(theme::FG_MUTED));
+                    ui.label(egui::RichText::new(app).size(theme::SIZE_CAPTION).color(theme::fg_muted()));
                 }
             });
         });
@@ -3242,7 +3242,7 @@ fn appearance_card(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let btn = egui::Button::new(
                     egui::RichText::new("Reset defaults")
-                        .color(theme::FG_MUTED)
+                        .color(theme::fg_muted())
                         .size(theme::SIZE_CAPTION)
                         .extra_letter_spacing(1.0),
                 );
@@ -3258,6 +3258,23 @@ fn appearance_card(
             });
         });
         ui.add_space(6.0);
+        // Theme: every panel follows on its next frame.
+        ui.horizontal(|ui| {
+            ui.label(theme::body_muted("Theme"));
+            let now = theme::mode();
+            for m in theme::Mode::ALL {
+                let tip = match m {
+                    theme::Mode::System => "Follow Windows / your desktop: AMOLED when it's dark, Light when it's light",
+                    theme::Mode::Amoled => "True black everywhere: unlit pixels on OLED headsets",
+                    theme::Mode::Dark => "Black background with dark grey cards and controls",
+                    theme::Mode::Light => "Light background, white cards, dark text",
+                };
+                if ui.selectable_label(now == m, m.label()).on_hover_text(tip).clicked() {
+                    theme::set_mode(m);
+                }
+            }
+        });
+        ui.add_space(6.0);
         // One row: all accent swatches + custom color picker, inline.
         ui.horizontal_wrapped(|ui| {
             for (name, preset) in theme::ACCENT_PRESETS {
@@ -3271,7 +3288,7 @@ fn appearance_card(
                     painter.circle_stroke(
                         center,
                         10.0,
-                        egui::Stroke::new(1.5_f32, theme::FG_PRIMARY),
+                        egui::Stroke::new(1.5_f32, theme::fg_primary()),
                     );
                 }
                 resp.on_hover_text(*name).clicked().then(|| *accent = *preset);
@@ -3372,7 +3389,7 @@ fn kv(ui: &mut egui::Ui, k: &str, v: &str) {
     ui.horizontal(|ui| {
         ui.label(theme::body_muted(k));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.monospace(egui::RichText::new(v).color(theme::FG_PRIMARY).size(theme::SIZE_BODY));
+            ui.monospace(egui::RichText::new(v).color(theme::fg_primary()).size(theme::SIZE_BODY));
         });
     });
 }

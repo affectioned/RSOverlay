@@ -175,7 +175,7 @@ pub fn paint(ui: &egui::Ui, img: &Arc<egui::ColorImage>, r: egui::Rect, rounding
     };
     let uv = cover_uv(img.size[0] as f32 / img.size[1].max(1) as f32, r.width() / r.height().max(1.0));
     egui::Image::new((tex.id(), r.size())).uv(uv).rounding(rounding).paint_at(ui, r);
-    ui.painter().rect_filled(r, rounding, egui::Color32::from_black_alpha((dim.clamp(0.0, 1.0) * 255.0) as u8));
+    ui.painter().rect_filled(r, rounding, crate::theme::scrim((dim.clamp(0.0, 1.0) * 255.0) as u8));
 }
 
 /// UV rect that crops an image of aspect `img` to fill a box of aspect

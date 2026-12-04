@@ -305,7 +305,7 @@ impl Updates {
             // Selectable, so it can be copied into a bug report.
             ui.horizontal(|ui| {
                 ui.label(theme::body_muted("Version"));
-                ui.add(egui::Label::new(egui::RichText::new(update::version_line()).monospace().color(theme::FG_PRIMARY)).selectable(true));
+                ui.add(egui::Label::new(egui::RichText::new(update::version_line()).monospace().color(theme::fg_primary())).selectable(true));
             });
             // This version's own notes (built in, so offline is fine).
             if let Some(notes) = update::NOTES.filter(|n| !n.trim().is_empty()) {
@@ -463,7 +463,7 @@ pub fn notes_ui(ui: &mut egui::Ui, md: &str, id: &str) {
             let clean = |s: &str| s.replace("**", "").replace('`', "");
             if let Some(h) = t.strip_prefix("## ").or_else(|| t.strip_prefix("### ")) {
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(clean(h)).strong().color(theme::FG_PRIMARY));
+                ui.label(egui::RichText::new(clean(h)).strong().color(theme::fg_primary()));
             } else if let Some(b) = t.trim_start().strip_prefix("- ").or_else(|| t.trim_start().strip_prefix("* ")) {
                 let indent = (t.len() - t.trim_start().len()) as f32 * 4.0;
                 ui.horizontal_wrapped(|ui| {
