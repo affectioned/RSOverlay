@@ -445,6 +445,19 @@ pub struct VrKeyboard {
     /// Words finished this session, by lowercase: they rank higher.
     /// Memory only.
     used: std::collections::HashMap<String, u16>,
+    /// Swipe typing on (Settings › Keyboard; set by the app).
+    pub swipe_typing: bool,
+    /// Per hand: a press on a letter that may turn into a swipe.
+    swipe: [Option<Swipe>; 2],
+    /// The word the last swipe typed and its other readings: the bar
+    /// shows those, and tapping one swaps it in.
+    swiped: Option<Swiped>,
+    /// Preview harness: draw a swipe of this word (see
+    /// [`VrKeyboard::set_swipe_for_preview`]).
+    preview_swipe: Option<String>,
+    /// Tests: letter key centres last frame (panel pixels).
+    #[cfg(test)]
+    last_letters: HashMap<char, egui::Pos2>,
     /// Labels under the *opposite* Shift state — drawn small in the
     /// key's corner as the secondary legend.
     alt_labels: HashMap<ScanKey, String>,
@@ -467,6 +480,32 @@ pub struct VrKeyboard {
     pub favs: Vec<FavRow>,
     /// The favourite last applied (marked in the list).
     pub fav_current: Option<usize>,
+}
+
+/// A letter press that may become a swipe.
+struct Swipe {
+    /// The key it started on (leaving it makes this a swipe).
+    start: egui::Rect,
+    /// The letter as typed (case and all) and as matched (lowercase).
+    typed: String,
+    first: char,
+    /// Laser points so far (panel pixels).
+    path: Vec<egui::Pos2>,
+    active: bool,
+}
+
+/// What the last swipe typed.
+struct Swiped {
+    /// As typed (without the space after it).
+    word: String,
+    /// Other readings, best first.
+    alts: Vec<String>,
+}
+
+/// Is a punctuation mark that sits right after a word (a swipe's
+/// automatic space goes before it).
+fn hugs_word(t: &str) -> bool {
+    matches!(t, "." | "," | "?" | "!" | ";" | ":" | "'")
 }
 
 #[derive(Debug, Default)]
@@ -545,6 +584,73 @@ impl VrKeyboard {
     /// the keyboard no longer knows the word under the cursor.
     pub fn reset_word(&mut self) {
         self.word.clear();
+        self.swiped = None;
+    }
+
+    /// Preview harness: show a swipe of `w` (its trail and the bar).
+    pub fn set_swipe_for_preview(&mut self, w: &str) {
+        self.preview_swipe = Some(w.to_string());
+    }
+
+    /// Delete `n` characters before the cursor, wherever typing goes.
+    fn delete_chars(&mut self, n: usize, internal: bool, out: &mut KbFrame) {
+        for _ in 0..n {
+            if self.vrchat {
+                self.vrc_buf.pop();
+            } else if internal {
+                for pressed in [true, false] {
+                    out.text.push(egui::Event::Key { key: egui::Key::Backspace, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
+                }
+            } else {
+                let _ = physical::send_scan(BACKSPACE, true);
+                let _ = physical::send_scan(BACKSPACE, false);
+            }
+        }
+    }
+
+    /// Letter key centres in key units (1.0 = a key's width / a row's
+    /// height), from this frame's geometry and labels.
+    fn letter_positions(&self, keys: &[(egui::Rect, Key)], unit: f32, row_h: f32) -> HashMap<char, crate::swipe::P> {
+        let mut m = HashMap::new();
+        for (r, k) in keys.iter().filter(|(_, k)| k.kind == Kind::Char) {
+            let Some(l) = self.labels.get(&k.k) else { continue };
+            let mut cs = l.chars().flat_map(char::to_lowercase);
+            if let (Some(c), None) = (cs.next(), cs.next()) {
+                if c.is_alphabetic() {
+                    m.insert(c, (r.center().x / unit, r.center().y / row_h));
+                }
+            }
+        }
+        m
+    }
+
+    /// Readings of a swipe, best first, spelled like its first letter.
+    fn read_swipe(&self, sw: &Swipe, letters: &HashMap<char, crate::swipe::P>, unit: f32, row_h: f32) -> Vec<String> {
+        let Some(list) = crate::suggest::for_language(&self.lang) else { return Vec::new() };
+        let path: Vec<crate::swipe::P> = sw.path.iter().map(|p| (p.x / unit, p.y / row_h)).collect();
+        crate::swipe::decode(list, letters, &path, sw.first, crate::suggest::MAX, &self.used)
+            .into_iter()
+            .map(|w| crate::suggest::match_case(&sw.typed, &w))
+            .collect()
+    }
+
+    /// A swipe ended: type its best reading (its first letter is already
+    /// typed) and offer the others.
+    fn finish_swipe(&mut self, sw: Swipe, readings: Vec<String>, internal: bool, out: &mut KbFrame) {
+        let Some(best) = readings.first().cloned() else { return };
+        self.word = sw.typed;
+        self.accept(&best, internal, out);
+        self.swiped = Some(Swiped { word: best, alts: readings.into_iter().skip(1).collect() });
+    }
+
+    /// Swap the last swiped word for `alt` (a tap on the bar).
+    fn swap_swiped(&mut self, alt: &str, internal: bool, out: &mut KbFrame) {
+        let Some(sw) = self.swiped.take() else { return };
+        self.delete_chars(sw.word.chars().count() + 1, internal, out);
+        self.word.clear();
+        self.accept(alt, internal, out);
+        let alts = std::iter::once(sw.word).chain(sw.alts.into_iter().filter(|w| w != alt)).collect();
+        self.swiped = Some(Swiped { word: alt.to_string(), alts });
     }
 
     /// Preview harness: pretend `w` was typed on the keys.
@@ -582,6 +688,12 @@ impl VrKeyboard {
 
     /// Completions for the current word (cached per word).
     fn completions(&mut self) -> &[String] {
+        if let Some(sw) = self.swiped.as_ref().filter(|_| !self.fav_open) {
+            self.shown.clone_from(&sw.alts);
+            // Recompute once the swipe is done with.
+            self.shown_for = "\0".into();
+            return &self.shown;
+        }
         let on = self.suggestions && !self.fav_open && !self.word.is_empty();
         if !on {
             self.shown.clear();
@@ -615,6 +727,7 @@ impl VrKeyboard {
     pub fn append_vrc(&mut self, text: &str) {
         let t = text.trim();
         self.word.clear();
+        self.swiped = None;
         if t.is_empty() {
             return;
         }
@@ -866,7 +979,26 @@ impl VrKeyboard {
                 x += k.w * unit;
             }
         }
-        let key_at = |p: egui::Pos2| keys.iter().find(|(r, _)| r.contains(p)).map(|(_, k)| *k);
+        let key_at = |p: egui::Pos2| keys.iter().find(|(r, _)| r.contains(p)).copied();
+        let swipe_on = self.swipe_typing && !self.fav_open && crate::suggest::for_language(&self.lang).is_some();
+        #[cfg(test)]
+        {
+            self.last_letters = self.letter_positions(&keys, unit, row_h).into_iter().map(|(c, p)| (c, egui::pos2(p.0 * unit, p.1 * row_h))).collect();
+        }
+        if let Some(w) = self.preview_swipe.clone() {
+            // A drawn swipe of `w`, through its letters with a hand's wobble
+            // (every frame: the first one's geometry isn't the panel's).
+            let letters = self.letter_positions(&keys, unit, row_h);
+            let pts: Vec<crate::swipe::P> = w.chars().filter_map(|c| letters.get(&c).copied()).collect();
+            let fine = crate::swipe::resample(&pts, 48);
+            let path: Vec<egui::Pos2> = fine.iter().enumerate().map(|(i, p)| egui::pos2((p.0 + 0.12 * (i as f32 * 0.9).sin()) * unit, (p.1 + 0.12 * (i as f32 * 1.3).cos()) * row_h)).collect();
+            if let Some(first) = w.chars().next() {
+                let sw = Swipe { start: egui::Rect::NOTHING, typed: first.to_string(), first, path, active: true };
+                let alts = self.read_swipe(&sw, &letters, unit, row_h);
+                self.swiped = Some(Swiped { word: w.clone(), alts: alts.into_iter().filter(|a| *a != w).collect() });
+                self.swipe[0] = Some(sw);
+            }
+        }
 
         // Input, per hand.
         for &(hand, pos, trigger) in hands {
@@ -876,6 +1008,25 @@ impl VrKeyboard {
             self.latched[s] = now;
             if !now {
                 self.bs_hold[s] = None;
+            }
+            if now && was {
+                if let (Some(sw), Some(p)) = (self.swipe[s].as_mut(), pos) {
+                    if sw.path.last().is_none_or(|l| l.distance(p) > unit * 0.04) {
+                        sw.path.push(p);
+                    }
+                    let travelled: f32 = sw.path.windows(2).map(|w| w[0].distance(w[1])).sum();
+                    if !sw.active && !sw.start.expand(unit * 0.1).contains(p) && travelled > unit * 0.6 {
+                        sw.active = true;
+                        // The first letter is typed; stop holding its key
+                        // (no repeat, nothing held for games mid-swipe).
+                        if let Some((k, _, _)) = self.held[s].take() {
+                            let _ = physical::send_scan(k, false);
+                        }
+                        self.release_sticky();
+                        self.label_at = f64::NEG_INFINITY;
+                        out.haptic.push(hand);
+                    }
+                }
             }
             if now && !was {
                 let Some(p) = pos else { continue };
@@ -949,14 +1100,30 @@ impl VrKeyboard {
                 }
                 if let Some(i) = chips.iter().position(|r| r.contains(p)) {
                     let w = words[i].clone();
-                    self.accept(&w, internal, &mut out);
+                    if self.swiped.is_some() {
+                        self.swap_swiped(&w, internal, &mut out);
+                    } else {
+                        self.accept(&w, internal, &mut out);
+                    }
                     self.pressed_at[s] = Some(time);
                     self.last_hand = Some(s);
                     out.haptic.push(hand);
                     out.sounds.push(rsoverlay_audio::typing::KeySound::Key);
                     continue;
                 }
-                if let Some(k) = key_at(p) {
+                if let Some((rect, k)) = key_at(p) {
+                    let label = self.labels.get(&k.k).cloned().unwrap_or_default();
+                    if self.swiped.take().is_some() && k.kind == Kind::Char && hugs_word(&label) {
+                        self.delete_chars(1, internal, &mut out);
+                    }
+                    let plain = !(self.mod_active(Mod::Ctrl) || self.mod_active(Mod::Alt) || self.mod_active(Mod::Win));
+                    let mut letter = label.chars();
+                    self.swipe[s] = match (letter.next(), letter.next()) {
+                        (Some(c), None) if swipe_on && plain && k.kind == Kind::Char && c.is_alphabetic() => {
+                            Some(Swipe { start: rect, typed: label.clone(), first: c.to_lowercase().next().unwrap_or(c), path: vec![p], active: false })
+                        }
+                        _ => None,
+                    };
                     self.track_word(&k);
                     self.pressed_at[s] = Some(time);
                     self.last_hand = Some(s);
@@ -1029,6 +1196,15 @@ impl VrKeyboard {
                     self.release_sticky();
                     // Shift/AltGr may have dropped: relabel now.
                     self.label_at = f64::NEG_INFINITY;
+                }
+                if let Some(sw) = self.swipe[s].take().filter(|sw| sw.active) {
+                    let letters = self.letter_positions(&keys, unit, row_h);
+                    let readings = self.read_swipe(&sw, &letters, unit, row_h);
+                    if !readings.is_empty() {
+                        out.haptic.push(hand);
+                        out.sounds.push(rsoverlay_audio::typing::KeySound::Key);
+                    }
+                    self.finish_swipe(sw, readings, internal, &mut out);
                 }
             } else if let Some((t0, done)) = self.bs_hold[s] {
                 // Backspace held: letters, then words (iPhone style).
@@ -1138,6 +1314,15 @@ impl VrKeyboard {
             }
         }
 
+        // Swipe trails: the accent colour, fading towards the start.
+        for sw in self.swipe.iter().flatten().filter(|sw| sw.active) {
+            let pts = &sw.path[sw.path.len().saturating_sub(60)..];
+            let n = pts.len().max(2) as f32;
+            for (i, w) in pts.windows(2).enumerate() {
+                let a = (i as f32 + 1.0) / n;
+                painter.line_segment([w[0], w[1]], egui::Stroke::new(unit * 0.09 * (0.4 + 0.6 * a), accent.gamma_multiply(0.25 + 0.65 * a)));
+            }
+        }
         if self.fav_open {
             self.draw_favs(&painter, &favs, &hovered, accent);
         }
@@ -1240,6 +1425,7 @@ impl VrKeyboard {
         }
         self.latched = [false; 2];
         self.mod_hold = [None; 2];
+        self.swipe = [None, None];
     }
 }
 
@@ -1438,5 +1624,142 @@ mod tests {
         dedup.dedup();
         // Two Shifts share no code (0x2A / 0x36); Alt vs AltGr differ by E0.
         assert_eq!(all.len(), dedup.len());
+    }
+}
+
+#[cfg(test)]
+mod swipe_frame_tests {
+    use super::*;
+
+    /// Drives the real keyboard frame with one laser, typing into
+    /// RSOverlay itself (egui events, nothing reaches the OS), and keeps
+    /// the text those events would produce.
+    struct Rig {
+        kb: VrKeyboard,
+        ctx: egui::Context,
+        t: f64,
+        text: String,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let kb = VrKeyboard { swipe_typing: true, suggestions: true, ..Default::default() };
+            let mut r = Rig { kb, ctx: egui::Context::default(), t: 0.0, text: String::new() };
+            r.step(None, 0.0);
+            r
+        }
+
+        fn step(&mut self, pos: Option<egui::Pos2>, trigger: f32) -> KbFrame {
+            self.t += 1.0 / 90.0;
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 440.0))), ..Default::default() };
+            let mut out = None;
+            let (kb, t) = (&mut self.kb, self.t);
+            let _ = self.ctx.run(input, |ctx| out = Some(kb.frame(ctx, &[(Hand::Right, pos, trigger)], t, egui::Color32::RED, true)));
+            let out = out.unwrap();
+            for e in &out.text {
+                match e {
+                    egui::Event::Text(t) => self.text.push_str(t),
+                    egui::Event::Key { key: egui::Key::Backspace, pressed: true, .. } => {
+                        self.text.pop();
+                    }
+                    _ => {}
+                }
+            }
+            out
+        }
+
+        fn at(&self, c: char) -> egui::Pos2 {
+            self.kb.last_letters[&c]
+        }
+
+        /// Press on the first letter, drag through the rest, let go.
+        fn swipe(&mut self, word: &str) -> KbFrame {
+            let pts: Vec<egui::Pos2> = word.chars().map(|c| self.at(c)).collect();
+            self.step(Some(pts[0]), 1.0);
+            for w in pts.windows(2) {
+                for i in 1..=8 {
+                    self.step(Some(w[0] + (w[1] - w[0]) * (i as f32 / 8.0)), 1.0);
+                }
+            }
+            self.step(pts.last().copied(), 0.0)
+        }
+
+        fn tap(&mut self, p: egui::Pos2) {
+            self.step(Some(p), 1.0);
+            self.step(Some(p), 0.0);
+        }
+
+        fn english(&self) -> bool {
+            let ok = crate::suggest::for_language(&self.kb.lang).is_some() && self.kb.last_letters.len() >= 26;
+            if !ok {
+                eprintln!("skipped: keyboard layout {:?} isn't English", self.kb.lang);
+            }
+            ok
+        }
+    }
+
+    #[test]
+    fn a_swipe_types_its_word_and_a_space() {
+        let mut r = Rig::new();
+        if !r.english() {
+            return;
+        }
+        r.swipe("hello");
+        assert_eq!(r.text, "hello ");
+        r.swipe("world");
+        assert_eq!(r.text, "hello world ");
+    }
+
+    #[test]
+    fn the_preview_swipe_has_a_trail() {
+        let mut r = Rig::new();
+        r.kb.set_swipe_for_preview("hello");
+        r.step(None, 0.0);
+        let sw = r.kb.swipe[0].as_ref().expect("preview swipe");
+        eprintln!("path {} pts, first {:?}, active {}", sw.path.len(), sw.path.first(), sw.active);
+        r.step(None, 0.0);
+        assert!(r.kb.swipe[0].as_ref().is_some_and(|s| s.path.len() > 10));
+    }
+
+    #[test]
+    fn a_tap_is_still_a_letter() {
+        let mut r = Rig::new();
+        if !r.english() {
+            return;
+        }
+        let (h, i) = (r.at('h'), r.at('i'));
+        r.tap(h);
+        r.tap(i);
+        assert_eq!(r.text, "hi");
+        assert!(r.kb.swiped.is_none());
+    }
+
+    #[test]
+    fn the_bar_swaps_in_another_reading() {
+        let mut r = Rig::new();
+        if !r.english() {
+            return;
+        }
+        r.swipe("hello");
+        let alts = r.kb.swiped.as_ref().map(|s| s.alts.clone()).unwrap_or_default();
+        assert!(!alts.is_empty(), "other readings offered");
+        // Tap the first chip: the bar's left end, vertically centred.
+        let chip = egui::pos2(16.0 + 4.0 + 20.0, 6.0 + 4.0 + TOP_BAR / 2.0);
+        r.tap(chip);
+        assert_eq!(r.text, format!("{} ", alts[0]));
+    }
+
+    #[test]
+    fn punctuation_after_a_swipe_takes_its_space() {
+        let mut r = Rig::new();
+        if !r.english() {
+            return;
+        }
+        r.swipe("hello");
+        // The . key sits two keys right of m.
+        let m = r.at('m');
+        let unit = r.at('w').x - r.at('q').x;
+        r.tap(m + egui::vec2(unit * 2.0, 0.0));
+        assert_eq!(r.text, "hello.");
     }
 }

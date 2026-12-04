@@ -114,6 +114,8 @@ enum Preset {
     WristSession,
     /// Keyboard close-up with the favourites list open (not in `ALL`).
     KeyboardFavs,
+    /// Keyboard close-up mid-swipe: the trail and the other readings (not in `ALL`).
+    KeyboardSwipe,
     /// The full-size keyboard close-up, with / without its numpad (not in `ALL`).
     KeyboardFull,
     KeyboardFullNoPad,
@@ -149,6 +151,7 @@ impl Preset {
             "wrist-muted" => Self::WristMuted,
             "wrist-session" => Self::WristSession,
             "keyboard-favs" => Self::KeyboardFavs,
+            "keyboard-swipe" => Self::KeyboardSwipe,
             "keyboard-full" => Self::KeyboardFull,
             "keyboard-full-nopad" => Self::KeyboardFullNoPad,
             "audio" => Self::Audio,
@@ -178,6 +181,7 @@ impl Preset {
             Self::WristMuted => "wrist-muted",
             Self::WristSession => "wrist-session",
             Self::KeyboardFavs => "keyboard-favs",
+            Self::KeyboardSwipe => "keyboard-swipe",
             Self::KeyboardFull => "keyboard-full",
             Self::KeyboardFullNoPad => "keyboard-full-nopad",
             Self::Audio => "audio",
@@ -203,7 +207,7 @@ impl Preset {
             Self::WristCompact => (-0.46, -0.60, 0.25),
             // Taller (three rows of status chips): look a little lower, step back.
             Self::WristExpanded | Self::WristMuted | Self::WristSession => (-0.42, -0.70, 0.17),
-            Self::KeyboardFavs => (0.0, -0.46, -0.55),
+            Self::KeyboardFavs | Self::KeyboardSwipe => (0.0, -0.46, -0.55),
             Self::KeyboardFull | Self::KeyboardFullNoPad => (0.0, -0.46, -0.8),
             Self::Audio | Self::AudioOutputs => (-0.0, -0.16, -0.18),
             Self::Tutorial(2) => (-0.10, -0.45, -0.25),
@@ -336,6 +340,7 @@ impl Preset {
             Self::WristExpanded | Self::WristMuted => vec![wrist(true, Vec3::new(-0.15, 1.30, -0.30), Some((0.90, 0.07)))],
             Self::WristSession => vec![wrist(false, Vec3::new(-0.15, 1.30, -0.30), None)],
             Self::KeyboardFavs => vec![keyboard(arc(0.0, 0.48, 1.16), Some((0.56, 0.07)))],
+            Self::KeyboardSwipe => vec![keyboard(arc(0.0, 0.48, 1.16), Some((0.69, 0.47)))],
             Self::KeyboardFull | Self::KeyboardFullNoPad => {
                 // The panel widens (and gains a row) so keys keep their size.
                 let (w, h) = rsoverlay_ui::vrkeyboard::panel_scale(rsoverlay_ui::vrkeyboard::KbLayout::Full, self == Self::KeyboardFull);
@@ -552,6 +557,10 @@ pub fn run(
         keyboard.hide_numpad = preset == Preset::KeyboardFullNoPad;
         keyboard.suggestions = true;
         keyboard.set_word_for_preview("keyb");
+    }
+    if preset == Preset::KeyboardSwipe {
+        keyboard.swipe_typing = true;
+        keyboard.set_swipe_for_preview("hello");
     }
     if preset == Preset::KeyboardFavs {
         keyboard.fav_open = true;

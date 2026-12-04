@@ -2336,6 +2336,8 @@ pub struct KeyboardPrefs {
     pub mute_vrchat: bool,
     /// Word suggestions above the keys.
     pub suggestions: bool,
+    /// Swipe across the letters to type a word.
+    pub swipe: bool,
 }
 
 impl Default for KeyboardPrefs {
@@ -2352,6 +2354,7 @@ impl Default for KeyboardPrefs {
             mics: None,
             mute_vrchat: true,
             suggestions: true,
+            swipe: true,
         }
     }
 }
@@ -2372,6 +2375,8 @@ fn keyboard_card(ui: &mut egui::Ui, kb: &mut KeyboardPrefs, favs: &mut rsoverlay
         });
         ui.checkbox(&mut kb.suggestions, "Word suggestions")
             .on_hover_text("Up to five ways to finish the word you're typing, above the keys; tap one to type the rest. English for now. Words you finish rank higher until RSOverlay closes.");
+        ui.checkbox(&mut kb.swipe, "Swipe typing")
+            .on_hover_text("Hold the trigger on a word's first letter and sweep through the rest, then let go: the word is typed with a space. The bar offers other readings; tap one to swap it in. English for now. A quick tap still types one letter.");
         ui.horizontal(|ui| {
             ui.label(theme::body_muted("Key presses"));
             ui.selectable_value(&mut kb.sounds, false, "Haptics only (silent)").on_hover_text("Every key press buzzes the controller, no sound");

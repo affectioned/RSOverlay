@@ -165,6 +165,7 @@ pub fn seed_dev_view(
     dev.kb_prefs.mic = cfg.vr.voice_mic.clone();
     dev.kb_prefs.mute_vrchat = cfg.vr.voice_mute_vrchat;
     dev.kb_prefs.suggestions = cfg.vr.word_suggestions;
+    dev.kb_prefs.swipe = cfg.vr.swipe_typing;
     dev.pointer.long_press = cfg.vr.long_press;
     dev.pointer.long_press_s = cfg.vr.long_press_s.clamp(0.3, 1.5);
     dev.pointer.double_click_s = cfg.vr.double_click_s.clamp(0.0, 0.8);
@@ -412,6 +413,7 @@ pub fn config_from_dev_view(
         typing_sounds: dev.kb_prefs.sounds,
         typing_volume: dev.kb_prefs.volume,
         word_suggestions: dev.kb_prefs.suggestions,
+        swipe_typing: dev.kb_prefs.swipe,
         sound_pack: dev.kb_prefs.pack.clone(),
         voice_model: dev.kb_prefs.voice_model,
         voice_compute: dev.kb_prefs.voice_compute,

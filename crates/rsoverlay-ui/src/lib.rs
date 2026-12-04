@@ -27,6 +27,7 @@ pub mod perflog;
 pub mod search;
 pub mod shell;
 pub mod suggest;
+pub mod swipe;
 mod sysfonts;
 pub mod system;
 pub mod theme;

@@ -3087,6 +3087,7 @@ mod imp {
                 let mut kf = rsoverlay_ui::vrkeyboard::KbFrame::default();
                 kb.render(&gpu, &overlay, time, dt, Vec::new(), |ctx| {
                     keyboard.suggestions = dev_view.kb_prefs.suggestions;
+                    keyboard.swipe_typing = dev_view.kb_prefs.swipe;
                     kf = keyboard.frame(ctx, &hands, time, accent, internal);
                     if let Some((2, h)) = hud {
                         rsoverlay_ui::shell::paint_grab_hud(ctx, h, accent);

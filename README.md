@@ -43,7 +43,7 @@ Free alternative to **XSOverlay** · Windows · SteamVR · MIT OR Apache-2.0
 - Uses your own keyboard layout; keys really hold down, so it works in games
 - Voice typing in many languages, run on your graphics card so the CPU stays free
 - Full-size layout with arrows, navigation keys and a numpad
-- Word suggestions as you type (English; can be turned off)
+- Word suggestions as you type, and swipe typing (English; each can be turned off)
 - VRChat chatbox mode
 - Silent mode with haptics only
 
@@ -214,6 +214,12 @@ Build from source:
   the keys; tap one to type the rest and a space. English for now; words
   you finish rank higher until RSOverlay closes (kept in memory only). Off
   in Settings › Keyboard › Word suggestions
+- Swipe typing: hold the trigger on a word's first letter, sweep through
+  the rest and let go; the word is typed with a space, and the bar offers
+  other readings (tap one to swap it in). A tap still types one letter.
+  Punctuation right after a swiped word takes its space. Our own decoder
+  (path shape against each word's ideal path, weighted by how common the
+  word is), English for now. Off in Settings › Keyboard › Swipe typing
 - Favourites: tap the star on the keyboard's bar to save the keyboard as it
   is (where it floats, its size, layout, opacity, pin, repeat and VRChat
   mode; up to five) and to switch between them later; the keyboard glides

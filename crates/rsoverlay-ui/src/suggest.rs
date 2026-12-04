@@ -58,6 +58,13 @@ impl Words {
         hits.into_iter().take(n).map(|(e, _)| match_case(prefix, &e.word)).collect()
     }
 
+    /// Every word starting with `prefix` (lowercase), as written, with its
+    /// frequency.
+    pub fn starting_with<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, u16)> + 'a {
+        let start = self.list.partition_point(|e| e.key.as_str() < prefix);
+        self.list[start..].iter().take_while(move |e| e.key.starts_with(prefix)).map(|e| (e.word.as_str(), e.freq))
+    }
+
     pub fn contains(&self, word: &str) -> bool {
         let key = word.to_lowercase();
         self.list.binary_search_by(|e| e.key.as_str().cmp(key.as_str())).is_ok()
@@ -67,7 +74,7 @@ impl Words {
 /// `word` spelled the way `typed` started it: ALL CAPS stays all caps (two
 /// letters or more), a capital first letter stays; otherwise the list's
 /// own spelling (names keep their capital).
-fn match_case(typed: &str, word: &str) -> String {
+pub fn match_case(typed: &str, word: &str) -> String {
     let letters: Vec<char> = typed.chars().filter(|c| c.is_alphabetic()).collect();
     if letters.len() >= 2 && letters.iter().all(|c| c.is_uppercase()) {
         return word.to_uppercase();
