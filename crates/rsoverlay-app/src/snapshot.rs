@@ -46,6 +46,15 @@ pub fn settings_cards(dir: &Path, config: &rsoverlay_core::Config) -> Result<()>
             dev.push_notification(rsoverlay_notify::Notification { title: "hi".into(), source_app: app.into(), ..Default::default() });
         }
         dev.notif.muted = vec!["Chatty".into()];
+        dev.add_avatar_alert(rsoverlay_core::vrcwatch::Alert {
+            player: "Heavy One".into(),
+            avatar: "Big Star".into(),
+            when: "2026.12.05 08:13:31".into(),
+            particle_systems: 87,
+            audio_sources: 46,
+            clamped: 15,
+            ..Default::default()
+        });
         dev.notif.app_sounds.insert("VRCX".into(), "none".into());
         dev.notif.app_sounds.insert("Discord".into(), "builtin".into());
         dev.mic_cfg.discord_mute = true;

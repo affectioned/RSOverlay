@@ -16,6 +16,7 @@ pub mod steamvr;
 pub mod sync;
 pub mod sync_schema;
 pub mod update;
+pub mod vrcwatch;
 pub mod xso_import;
 
 pub use config::{Appearance, Config, Macro, Macros, Notify, Placement, PlacementAnchor, Preview, Render};

@@ -508,6 +508,12 @@ pub fn open_performance_folder() -> bool {
     open_url(&dir.to_string_lossy())
 }
 
+/// Open a file or web page with its default program (a saved report in
+/// Notepad, a form in the browser).
+pub fn open_path(target: &str) -> bool {
+    open_url(target)
+}
+
 /// Open RSOverlay's log folder in Explorer (created if missing).
 pub fn open_logs_folder() -> bool {
     let dir = crate::config::logs_dir();

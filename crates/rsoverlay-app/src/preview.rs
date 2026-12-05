@@ -201,6 +201,7 @@ pub fn seed_dev_view(
     dev.notif.sounds = [nc.sound_notification.clone(), nc.sound_warning.clone(), nc.sound_error.clone(), nc.sound_low_battery.clone()];
     dev.notif.muted = nc.muted_apps.clone();
     dev.notif.desktop = nc.desktop_toasts;
+    dev.notif.heavy_avatars = nc.heavy_avatars;
     dev.notif.app_sounds = nc.app_sounds.clone();
     dev.notif.files = rsoverlay_audio::alerts::list_sound_files(&rsoverlay_core::config::sounds_dir());
     dev.vr_state = cfg.vr_state.clone();
@@ -472,6 +473,7 @@ pub fn config_from_dev_view(
         sound_error: e,
         sound_low_battery: b,
         desktop_toasts: dev.notif.desktop,
+        heavy_avatars: dev.notif.heavy_avatars,
         muted_apps: dev.notif.muted.clone(),
         app_sounds: dev.notif.app_sounds.clone(),
     };
@@ -1719,6 +1721,7 @@ mod config_roundtrip_tests {
             sound_error: "buzz.wav".into(),
             sound_low_battery: "none".into(),
             desktop_toasts: true,
+            heavy_avatars: true,
             muted_apps: vec!["VRCX".into()],
             app_sounds: [("Chatty".to_string(), "none".to_string()), ("VRCX".to_string(), "ping.wav".to_string())].into(),
         };

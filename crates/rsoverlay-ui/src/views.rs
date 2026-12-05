@@ -360,6 +360,9 @@ pub struct DevView {
     pending_sounds: Vec<DueSound>,
     /// VR toast placement + alert sound choices (Settings › Notifications).
     pub notif: NotificationPrefs,
+    /// Heavy VRChat avatars spotted this session, newest last (Settings ›
+    /// Notifications lists them with a Save report button).
+    pub avatar_alerts: Vec<rsoverlay_core::vrcwatch::Alert>,
     /// Toasts are drawn on their own panel (VR), not over the dashboard.
     pub toasts_external: bool,
     /// Settings › Discord: show RSOverlay on the Discord profile.
@@ -590,6 +593,7 @@ impl Default for DevView {
             battery_sound: true,
             pending_sounds: Vec::new(),
             notif: NotificationPrefs::default(),
+            avatar_alerts: Vec::new(),
             toasts_external: false,
             discord_presence: false,
             sync_enabled: true,
@@ -702,6 +706,26 @@ impl Default for DevView {
 }
 
 impl DevView {
+    /// Someone in VRChat loaded a lag-heavy avatar: a warning toast, and
+    /// a row in Settings › Notifications to save a report from.
+    pub fn add_avatar_alert(&mut self, a: rsoverlay_core::vrcwatch::Alert) {
+        if !self.notif.heavy_avatars {
+            return;
+        }
+        self.push_notification(Notification {
+            message_type: 1,
+            title: format!("Heavy avatar: {}", a.player),
+            content: format!("{}. Block them in VRChat to stop the lag; report text in Settings › Notifications.", a.summary()),
+            source_app: "RSOverlay".into(),
+            timeout: 10.0,
+            ..Default::default()
+        });
+        self.avatar_alerts.push(a);
+        if self.avatar_alerts.len() > 20 {
+            self.avatar_alerts.remove(0);
+        }
+    }
+
     pub fn push_notification(&mut self, n: Notification) {
         const MAX_HISTORY: usize = 50;
         self.notifications_received += 1;
@@ -1230,7 +1254,7 @@ impl DevView {
                     }
                     10 => {
                         let apps = self.notification_apps();
-                        notifications_card(ui, &mut self.notif, &mut self.pending_sounds, &apps, accent);
+                        notifications_card(ui, &mut self.notif, &mut self.pending_sounds, &apps, &self.avatar_alerts, accent);
                         Some("notifications")
                     }
                     11 => {
@@ -1737,7 +1761,7 @@ impl DevView {
                     wrist_toolbar_card(r, &mut self.wrist_buttons, &mut self.wrist_compact, self.session.is_some().then_some(&mut self.session_reset), accent);
                     r.add_space(theme::GUTTER);
                     let apps = self.notification_apps();
-                    notifications_card(r, &mut self.notif, &mut self.pending_sounds, &apps, accent);
+                    notifications_card(r, &mut self.notif, &mut self.pending_sounds, &apps, &self.avatar_alerts, accent);
                     r.add_space(theme::GUTTER);
                     self.night_light.card(r, minute_of_day(), accent);
                     r.add_space(theme::GUTTER);
@@ -2691,11 +2715,13 @@ pub struct NotificationPrefs {
     pub app_sounds: std::collections::BTreeMap<String, String>,
     /// Linux: relay the desktop's notifications as toasts.
     pub desktop: bool,
+    /// Warn about VRChat avatars heavy enough to lag everyone.
+    pub heavy_avatars: bool,
 }
 
 impl Default for NotificationPrefs {
     fn default() -> Self {
-        Self { size_m: 0.30, offset_y: -0.12, distance_m: 0.65, volume: 0.6, sounds: std::array::from_fn(|_| "builtin".into()), files: Vec::new(), muted: Vec::new(), app_sounds: Default::default(), desktop: false }
+        Self { size_m: 0.30, offset_y: -0.12, distance_m: 0.65, volume: 0.6, sounds: std::array::from_fn(|_| "builtin".into()), files: Vec::new(), muted: Vec::new(), app_sounds: Default::default(), desktop: false, heavy_avatars: true }
     }
 }
 
@@ -2740,6 +2766,7 @@ fn notifications_card(
     n: &mut NotificationPrefs,
     test: &mut Vec<DueSound>,
     apps: &[String],
+    avatar_alerts: &[rsoverlay_core::vrcwatch::Alert],
     accent: egui::Color32,
 ) {
     use rsoverlay_audio::alerts::{AlertKind, BUILTIN, NONE};
@@ -2763,6 +2790,28 @@ fn notifications_card(
             ui.checkbox(&mut n.desktop, "Show my desktop's notifications in VR").on_hover_text(
                 "Mirrors what your desktop notifies (chat, mail, ...) as toasts. Reads notifications from the session bus; nothing is stored or sent anywhere. Muting an app below works for these too.",
             );
+        }
+        ui.add_space(6.0);
+        ui.checkbox(&mut n.heavy_avatars, "Warn about lag-heavy VRChat avatars").on_hover_text(
+            "Reads VRChat's own log and warns when someone loads an avatar heavy enough to lag everyone (dozens of particle systems, effects VRChat had to limit). Block them in VRChat to stop it. Nothing is changed in VRChat or sent anywhere.",
+        );
+        if n.heavy_avatars && !avatar_alerts.is_empty() {
+            for a in avatar_alerts.iter().rev() {
+                ui.horizontal(|ui| {
+                    let time = a.when.get(11..16).unwrap_or("");
+                    ui.label(theme::body_muted(&format!("{time}  {}", a.player))).on_hover_text(a.summary());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Save report").on_hover_text("Saves ready-to-paste text for VRChat's report form to Documents and opens it").clicked() {
+                            match rsoverlay_core::vrcwatch::save_report(a) {
+                                Ok(p) => {
+                                    rsoverlay_core::update::open_path(&p.to_string_lossy());
+                                }
+                                Err(e) => tracing::warn!("saving the report: {e:#}"),
+                            }
+                        }
+                    });
+                });
+            }
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {

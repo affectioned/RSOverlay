@@ -381,6 +381,9 @@ pub struct NotificationsCfg {
     /// org.freedesktop.Notifications ones) as toasts in VR. Off until
     /// asked: it reads every notification the desktop shows.
     pub desktop_toasts: bool,
+    /// Warn when someone in VRChat loads an avatar heavy enough to lag
+    /// everyone (read from VRChat's own log; see `vrcwatch`).
+    pub heavy_avatars: bool,
     /// Apps (their `sourceApp`) whose notifications skip the toast and
     /// sound; they still land in history.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -405,6 +408,7 @@ impl Default for NotificationsCfg {
             sound_error: "builtin".into(),
             sound_low_battery: "builtin".into(),
             desktop_toasts: false,
+            heavy_avatars: true,
             muted_apps: Vec::new(),
             app_sounds: Default::default(),
         }

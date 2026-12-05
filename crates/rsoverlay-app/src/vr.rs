@@ -1390,6 +1390,25 @@ mod imp {
         let mut typed: Vec<egui::Event> = Vec::new();
         let mut typed_target: Option<usize> = None;
         let mut prev_text_target: Option<usize> = None;
+        // VRChat's log, tailed once a second off the main thread: lag-heavy
+        // avatars other players load (Settings › Notifications).
+        let avatar_alerts = {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new().name("rso-vrcwatch".into()).spawn(move || {
+                let dirs = rsoverlay_core::vrcwatch::log_dirs();
+                let mut follower = rsoverlay_core::vrcwatch::Follower::default();
+                loop {
+                    for a in follower.poll(&dirs) {
+                        info!("heavy avatar: {} ({}) {}", a.player, a.user_id.as_deref().unwrap_or("?"), a.summary());
+                        if tx.send(a).is_err() {
+                            return;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            });
+            rx
+        };
         // The desktop window typed keys go to: (last poll, hwnd, name).
         #[cfg_attr(not(windows), allow(unused_mut))]
         let mut typing_fg: (f64, Option<isize>, Option<String>) = (f64::NEG_INFINITY, None, None);
@@ -4141,6 +4160,9 @@ mod imp {
                 while let Ok(notif) = n.rx.try_recv() {
                     dev_view.push_notification(notif);
                 }
+            }
+            while let Ok(a) = avatar_alerts.try_recv() {
+                dev_view.add_avatar_alert(a);
             }
             crate::preview::play_alert_sounds(&mut dev_view);
             for e in crate::preview::play_mic_cues(&mut dev_view, injector.as_ref().map(|i| i as &dyn crate::discord_mute::KeySender)) {
