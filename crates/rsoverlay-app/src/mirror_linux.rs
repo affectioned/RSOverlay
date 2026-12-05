@@ -162,6 +162,11 @@ impl GpuMirror {
         }
     }
 
+    /// See the Windows mirror: PipeWire streams aren't lost this way.
+    pub fn lost(&self) -> bool {
+        false
+    }
+
     pub fn acquire_read(&self, timeout_ms: u32) -> Option<ReadLease<'_>> {
         self.mirror.acquire_read(timeout_ms).ok()
     }

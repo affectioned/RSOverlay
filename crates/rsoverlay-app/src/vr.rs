@@ -1415,6 +1415,9 @@ mod imp {
         // layout-verified compositor table is used; None = no VR stats.
         let compositor = vr.compositor().map_err(|e| info!("frame stats unavailable: {e}")).ok();
         let mut last_perf: Option<Instant> = None;
+        // Lost monitor captures are made again once a second (owner: after
+        // a UAC prompt every desktop window stayed empty).
+        let mut capture_retry = Instant::now();
         // Session stats: cable turns, distance walked (raw tracking space,
         // sampled ~30 Hz), dropped / reprojected frames (read with the
         // frame timings above). Fixed-size state, nothing allocated.
@@ -3366,6 +3369,19 @@ mod imp {
             // (dropped once the dashboard is closed without picking).
             if !dash.visible {
                 dev_view.sources.replace = None;
+            }
+            if capture_retry.elapsed() >= Duration::from_secs(1) {
+                capture_retry = Instant::now();
+                for w in wins.iter_mut() {
+                    let Some(src) = w.mirror.as_ref().filter(|m| m.lost()).map(|m| m.source.clone()) else { continue };
+                    // Fails while the secure desktop is still up; next second.
+                    if let Ok(m) = GpuMirror::start(&gpu, &mut w.panel.egui, src.clone()) {
+                        info!("window {}: {} capture back", w.seq, src.label());
+                        if let Some(old) = w.mirror.replace(m) {
+                            old.shutdown(&mut w.panel.egui);
+                        }
+                    }
+                }
             }
             let replace = dev_view
                 .sources

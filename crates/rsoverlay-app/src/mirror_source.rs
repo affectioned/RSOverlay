@@ -169,6 +169,13 @@ impl GpuMirror {
         self.mirror.acquire_read(timeout_ms).ok()
     }
 
+    /// Monitor capture stopped: Windows took the desktop duplication away
+    /// (a UAC prompt, the lock screen, a display change). It has to be
+    /// made again; window capture ending means the window closed.
+    pub fn lost(&self) -> bool {
+        matches!(self.source, CaptureSource::Monitor(_)) && self.thread.as_ref().is_some_and(|t| t.is_finished())
+    }
+
     /// Stop the capture thread and release the egui texture slot.
     pub fn shutdown(mut self, panel: &mut EguiPanel) {
         self.stop_thread();
