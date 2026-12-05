@@ -1947,6 +1947,7 @@ const STEADY: [(&str, f32, &str); 4] = [
     ("Strong", 0.85, "For strong tremors: steadiest aim, clicks forgive the most wobble"),
 ];
 
+#[allow(clippy::too_many_arguments)]
 fn accessibility_card(ui: &mut egui::Ui, steady: &mut f32, scale: &mut f32, lasers: &mut bool, laser_angle: &mut f32, pointer_size: &mut f32, reduce_motion: &mut bool, accent: egui::Color32) {
     theme::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
