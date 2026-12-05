@@ -18,8 +18,10 @@ use serde::{Deserialize, Serialize};
 pub const SECTION: &str = "steamvr";
 pub const KEYS: [&str; 3] = ["hmdDisplayColorGainR", "hmdDisplayColorGainG", "hmdDisplayColorGainB"];
 
-/// The darkest the slider goes.
-pub const MIN_BRIGHTNESS: f32 = 0.05;
+/// The darkest the dim filter goes. Very low on purpose: it's stacked on
+/// a headset already at its lowest brightness for sleeping (tester), and
+/// Advanced Settings' filter goes about this dark too.
+pub const MIN_BRIGHTNESS: f32 = 0.01;
 
 /// SteamVR's float settings, as far as we need them.
 pub trait Store {

@@ -141,14 +141,16 @@ impl NightLight {
             }
             ui.checkbox(&mut self.headset.warm_everything, "Warm the whole headset, games too");
             ui.add_space(8.0);
-            ui.label(theme::card_title("Headset brightness"));
+            ui.label(theme::card_title("Dim filter"));
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 ui.label(theme::body_muted("Brightness"));
                 crate::theme::fit_slider(ui);
                 let mut pct = (self.headset.brightness() * 100.0).round();
                 let lo = rsoverlay_core::headset::MIN_BRIGHTNESS * 100.0;
-                if ui.add(egui::Slider::new(&mut pct, lo..=100.0).step_by(1.0).fixed_decimals(0).suffix(" %")).changed() {
+                // Logarithmic: the dark end, where sleeping happens, gets
+                // most of the travel.
+                if ui.add(egui::Slider::new(&mut pct, lo..=100.0).logarithmic(true).step_by(1.0).fixed_decimals(0).suffix(" %")).changed() {
                     self.headset.brightness = pct / 100.0;
                 }
             });
@@ -156,7 +158,7 @@ impl NightLight {
                 self.headset.brightness = 1.0;
             }
             ui.label(
-                egui::RichText::new("Dims everything you see, games and the dashboard too, on top of your headset's own brightness. It stays after RSOverlay closes; set it back to 100 % to undo.")
+                egui::RichText::new("Darkens everything you see, games and the dashboard too, on top of your headset's own brightness (it doesn't change the screen's brightness itself). It stays after RSOverlay closes; set it back to 100 % to undo.")
                     .size(theme::SIZE_CAPTION)
                     .color(theme::fg_muted()),
             );

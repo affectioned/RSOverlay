@@ -43,7 +43,7 @@ fn static_entries() -> Vec<Entry> {
         card("Language", "Settings › Appearance", "translation locale english deutsch", Settings, "Appearance"),
         card("Keyboard layout", "Settings › Appearance", "qwerty qwertz azerty", Settings, "Appearance"),
         card("Night light", "Settings", "warm blue light schedule evening", Settings, "Night light"),
-        card("Headset brightness", "Settings › Night light", "dim dimming dark darker brightness display sleep filter", Settings, "Night light"),
+        card("Dim filter", "Settings › Night light", "dim dimming dark darker brightness display sleep filter headset", Settings, "Night light"),
         card("Laser hand", "Settings › VR", "left handed right handed dominant hand wrist", Settings, "VR"),
         card("Hide panels beyond angle", "Settings › VR", "clip angle fade view", Settings, "VR"),
         card("Wrist opacity", "Settings › VR", "watch transparency", Settings, "VR"),
