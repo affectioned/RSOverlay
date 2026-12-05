@@ -2907,7 +2907,17 @@ mod imp {
                 let world: Vec<usize> = (0..wins.len()).filter(|&k| wins[k].attach == Attach::World).collect();
                 let poses: Vec<Affine3A> = world.iter().map(|&k| wins[k].world).collect();
                 let dy = layout_eye_y.map_or(0.0, |y| eye_y - y);
-                let d = layout_recenter(&poses, &view, DASH_DISTANCE_M + 0.25, dy);
+                // Straight ahead: the window showing your main monitor
+                // (Windows puts it at the desktop's 0,0), else the widest.
+                let mons = crate::mirror_source::refresh_monitor_names();
+                let main_mon = |k: usize| {
+                    matches!(wins[k].mirror.as_ref().map(|m| &m.source),
+                        Some(rsoverlay_ui::views::CaptureSource::Monitor(i)) if mons.iter().any(|m| m.index == *i && m.origin_x == 0 && m.origin_y == 0))
+                };
+                let anchor = world.iter().position(|&k| main_mon(k)).or_else(|| {
+                    (0..world.len()).max_by(|&a, &b| wins[world[a]].panel.width_m.total_cmp(&wins[world[b]].panel.width_m))
+                });
+                let d = layout_recenter(&poses, &view, DASH_DISTANCE_M + 0.25, dy, anchor);
                 layout_eye_y = Some(eye_y);
                 for &k in &world {
                     let p = d * wins[k].world;

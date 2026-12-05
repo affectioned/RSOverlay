@@ -149,8 +149,10 @@ pub(crate) fn view_frame(hmd: &Affine3A) -> Affine3A {
 /// arrangement don't change (tester: gathering them into one row lost
 /// the layout). `view`: [`view_frame`] now; `fallback_m`: how far ahead a
 /// lone panel (or a flat wall of them, which faces no single spot) lands;
-/// `dy`: how much your eyes rose since the layout was made.
-pub(crate) fn layout_recenter(panels: &[Affine3A], view: &Affine3A, fallback_m: f32, dy: f32) -> Affine3A {
+/// `dy`: how much your eyes rose since the layout was made. `anchor`:
+/// the panel that ends up straight ahead (your main monitor; tester: "main
+/// monitor to the center, second to the right"); none: the layout's middle.
+pub(crate) fn layout_recenter(panels: &[Affine3A], view: &Affine3A, fallback_m: f32, dy: f32, anchor: Option<usize>) -> Affine3A {
     use glam::{Mat2, Vec2};
     if panels.is_empty() {
         return Affine3A::IDENTITY;
@@ -176,7 +178,8 @@ pub(crate) fn layout_recenter(panels: &[Affine3A], view: &Affine3A, fallback_m: 
     } else {
         fallback
     };
-    let ahead = (centroid - viewer).try_normalize().unwrap_or(-facing);
+    let target = anchor.and_then(|k| panels.get(k)).map_or(centroid, |p| flat(p.translation));
+    let ahead = (target - viewer).try_normalize().unwrap_or(-facing);
     let fwd = flat(-view.matrix3.z_axis).try_normalize().unwrap_or(Vec2::new(0.0, -1.0));
     // Turn about +Y taking `ahead` onto `fwd` ((x, z) plane: +Y turns z → x).
     let turn = (ahead.y * fwd.x - ahead.x * fwd.y).atan2(ahead.dot(fwd));
@@ -2265,7 +2268,7 @@ mod layout_recenter_tests {
         // You walked to (2, 3) and turned to face +X.
         let hmd = Affine3A::from_rotation_translation(Quat::from_rotation_y(-90f32.to_radians()), glam::Vec3::new(2.0, 1.6, 3.0));
         let view = view_frame(&hmd);
-        let d = layout_recenter(&before, &view, 0.95, 0.0);
+        let d = layout_recenter(&before, &view, 0.95, 0.0, None);
         let after: Vec<Affine3A> = before.iter().map(|p| d * *p).collect();
         // Each panel is where it was relative to you.
         let old_view = view_frame(&Affine3A::from_translation(glam::Vec3::new(0.0, 1.6, 0.0)));
@@ -2283,7 +2286,7 @@ mod layout_recenter_tests {
     fn a_lone_panel_lands_ahead_facing_you() {
         let p = face(Vec3A::new(5.0, 1.4, 5.0), Vec3A::new(5.0, 1.4, 7.0));
         let view = view_frame(&Affine3A::from_translation(glam::Vec3::new(0.0, 1.6, 0.0)));
-        let q = layout_recenter(&[p], &view, 0.95, 0.0) * p;
+        let q = layout_recenter(&[p], &view, 0.95, 0.0, None) * p;
         assert!(close(q.translation, Vec3A::new(0.0, 1.4, -0.95)), "{:?}", q.translation);
         assert!(close(q.matrix3.z_axis, Vec3A::Z));
     }
@@ -2292,7 +2295,22 @@ mod layout_recenter_tests {
     fn standing_up_lifts_the_layout() {
         let before = arc();
         let view = view_frame(&Affine3A::from_translation(glam::Vec3::new(0.0, 1.6, 0.0)));
-        let q = layout_recenter(&before, &view, 0.95, 0.5) * before[1];
+        let q = layout_recenter(&before, &view, 0.95, 0.5, None) * before[1];
         assert!(close(q.translation, before[1].translation + Vec3A::new(0.0, 0.5, 0.0)));
+    }
+
+    #[test]
+    fn the_main_monitor_ends_up_straight_ahead() {
+        // Main monitor ahead, the second one to its right.
+        let eye = Vec3A::new(0.0, 1.6, 0.0);
+        let main = face(Vec3A::new(0.0, 1.5, -1.2), eye);
+        let second = face(Vec3A::new(1.0, 1.5, -0.8), eye);
+        // You turned round to face +Z.
+        let hmd = Affine3A::from_rotation_translation(Quat::from_rotation_y(180f32.to_radians()), glam::Vec3::new(0.0, 1.6, 0.0));
+        let view = view_frame(&hmd);
+        let d = layout_recenter(&[second, main], &view, 0.95, 0.0, Some(1));
+        let (m, s2) = ((view.inverse() * (d * main)).translation, (view.inverse() * (d * second)).translation);
+        assert!(m.x.abs() < 1e-3 && m.z < -1.0, "main ahead: {m:?}");
+        assert!(s2.x > 0.5, "second still on the right: {s2:?}");
     }
 }
