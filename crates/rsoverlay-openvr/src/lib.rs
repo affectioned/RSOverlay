@@ -1271,7 +1271,7 @@ impl OpenVr {
         let mut init: sys::EVRInitError = 0;
         // SAFETY: the runtime's FnTable, valid while `self` lives.
         let ptr = unsafe { (self.fns.vr_get_generic_interface)(sys::IVRSettings_FnTable_Version.as_ptr() as *const _, &mut init) };
-        (!ptr.is_null() && init == sys::EVRInitError_None).then(|| FloatSettings { table: ptr as *const sys::IVRSettingsFnTable, _parent: std::marker::PhantomData })
+        (!ptr.is_null() && init == sys::EVRInitError_None).then_some(FloatSettings { table: ptr as *const sys::IVRSettingsFnTable, _parent: std::marker::PhantomData })
     }
 
     /// Watches RSPlayspace's paused-offset settings (see `room_pause`).
