@@ -143,6 +143,49 @@ pub(crate) fn view_frame(hmd: &Affine3A) -> Affine3A {
     Affine3A::from_cols(Vec3A::Y.cross(z), Vec3A::Y, z, hmd.translation)
 }
 
+/// Recenter that keeps your layout: the rigid move (a turn about the
+/// vertical, a shift) that puts the world-docked `panels` around you the
+/// way they sit around the spot they face. Their distances, sizes and
+/// arrangement don't change (tester: gathering them into one row lost
+/// the layout). `view`: [`view_frame`] now; `fallback_m`: how far ahead a
+/// lone panel (or a flat wall of them, which faces no single spot) lands;
+/// `dy`: how much your eyes rose since the layout was made.
+pub(crate) fn layout_recenter(panels: &[Affine3A], view: &Affine3A, fallback_m: f32, dy: f32) -> Affine3A {
+    use glam::{Mat2, Vec2};
+    if panels.is_empty() {
+        return Affine3A::IDENTITY;
+    }
+    let flat = |v: Vec3A| Vec2::new(v.x, v.z);
+    let centroid = panels.iter().map(|p| flat(p.translation)).sum::<Vec2>() / panels.len() as f32;
+    // Where they face: the point nearest to every panel's facing line
+    // (least squares, on the floor plane).
+    let (mut a, mut b, mut facing) = (Mat2::ZERO, Vec2::ZERO, Vec2::ZERO);
+    for p in panels {
+        let Some(n) = flat(p.matrix3.z_axis).try_normalize() else { continue };
+        facing += n;
+        let m = Mat2::IDENTITY - Mat2::from_cols(n * n.x, n * n.y);
+        a += m;
+        b += m * flat(p.translation);
+    }
+    let facing = facing.try_normalize().unwrap_or(Vec2::Y);
+    let fallback = centroid + facing * fallback_m;
+    let viewer = if a.determinant() > 0.05 {
+        let v = a.inverse() * b;
+        let ahead = (v - centroid).dot(facing);
+        if ahead > 0.1 && (v - centroid).length() < 8.0 { v } else { fallback }
+    } else {
+        fallback
+    };
+    let ahead = (centroid - viewer).try_normalize().unwrap_or(-facing);
+    let fwd = flat(-view.matrix3.z_axis).try_normalize().unwrap_or(Vec2::new(0.0, -1.0));
+    // Turn about +Y taking `ahead` onto `fwd` ((x, z) plane: +Y turns z → x).
+    let turn = (ahead.y * fwd.x - ahead.x * fwd.y).atan2(ahead.dot(fwd));
+    let eye = view.translation;
+    Affine3A::from_translation(glam::Vec3::new(eye.x, dy, eye.z))
+        * Affine3A::from_rotation_y(turn)
+        * Affine3A::from_translation(glam::Vec3::new(-viewer.x, 0.0, -viewer.y))
+}
+
 /// Pose at `pos` whose +Z (visible face) points at `eye`, upright in the
 /// room. No roll: panels stay level however you twist the controller.
 pub(crate) fn face(pos: Vec3A, eye: Vec3A) -> Affine3A {
@@ -2196,5 +2239,60 @@ mod crop_tests {
         // Facing +X: the desk is ahead of you there, not at -Z.
         let (main, _) = dj_poses(Vec3A::new(0.0, 1.6, 0.0), Vec3A::new(1.0, 0.0, 0.0));
         assert!((main.translation.x - DJ_DISTANCE_M).abs() < 1e-5 && main.translation.z.abs() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod layout_recenter_tests {
+    use super::*;
+
+    fn close(a: Vec3A, b: Vec3A) -> bool {
+        (a - b).length() < 1e-3
+    }
+
+    /// Three panels in an arc around the origin, facing it, at eye level.
+    fn arc() -> Vec<Affine3A> {
+        let eye = Vec3A::new(0.0, 1.6, 0.0);
+        [-0.6f32, 0.0, 0.6]
+            .iter()
+            .map(|a| face(Vec3A::new(1.2 * a.sin(), 1.5, -1.2 * a.cos()), eye))
+            .collect()
+    }
+
+    #[test]
+    fn the_layout_comes_along_unchanged() {
+        let before = arc();
+        // You walked to (2, 3) and turned to face +X.
+        let hmd = Affine3A::from_rotation_translation(Quat::from_rotation_y(-90f32.to_radians()), glam::Vec3::new(2.0, 1.6, 3.0));
+        let view = view_frame(&hmd);
+        let d = layout_recenter(&before, &view, 0.95, 0.0);
+        let after: Vec<Affine3A> = before.iter().map(|p| d * *p).collect();
+        // Each panel is where it was relative to you.
+        let old_view = view_frame(&Affine3A::from_translation(glam::Vec3::new(0.0, 1.6, 0.0)));
+        for (b, a) in before.iter().zip(&after) {
+            let rel_b = old_view.inverse() * *b;
+            let rel_a = view.inverse() * *a;
+            assert!(close(rel_b.translation, rel_a.translation), "{rel_b:?} vs {rel_a:?}");
+            assert!(close(rel_b.matrix3.z_axis, rel_a.matrix3.z_axis));
+        }
+        // And to each other.
+        assert!(((after[0].translation - after[2].translation).length() - (before[0].translation - before[2].translation).length()).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_lone_panel_lands_ahead_facing_you() {
+        let p = face(Vec3A::new(5.0, 1.4, 5.0), Vec3A::new(5.0, 1.4, 7.0));
+        let view = view_frame(&Affine3A::from_translation(glam::Vec3::new(0.0, 1.6, 0.0)));
+        let q = layout_recenter(&[p], &view, 0.95, 0.0) * p;
+        assert!(close(q.translation, Vec3A::new(0.0, 1.4, -0.95)), "{:?}", q.translation);
+        assert!(close(q.matrix3.z_axis, Vec3A::Z));
+    }
+
+    #[test]
+    fn standing_up_lifts_the_layout() {
+        let before = arc();
+        let view = view_frame(&Affine3A::from_translation(glam::Vec3::new(0.0, 1.6, 0.0)));
+        let q = layout_recenter(&before, &view, 0.95, 0.5) * before[1];
+        assert!(close(q.translation, before[1].translation + Vec3A::new(0.0, 0.5, 0.0)));
     }
 }

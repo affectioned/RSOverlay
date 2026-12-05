@@ -1380,6 +1380,9 @@ mod imp {
             .filter(|l| favorite_pending.is_none() && dev_view.restore_session && !l.panels.is_empty());
         let mut session_checked = Instant::now();
         let mut kb_pose: Option<Affine3A> = None;
+        // Eye height the window layout was made at (first headset pose,
+        // then each recenter): a recenter lifts or lowers the layout with you.
+        let mut layout_eye_y: Option<f32> = None;
         // Keyboard favourites: the list the keyboard shows, and an applied
         // favourite gliding into place.
         let mut kb_favs_seen = rsoverlay_core::kbfav::KbFavourites::default();
@@ -2896,17 +2899,18 @@ mod imp {
                 }
             }
             if let (true, Some(h)) = (act.recenter, &hmd) {
-                // Gather every world-docked panel into an arc in front of
-                // you (XSO's recenter); hand/head-docked ones stay put.
-                let base = summon_pose(h);
+                // Bring the world-docked panels around you as one piece,
+                // layout kept (tester: the old row lost it); hand/head-
+                // docked ones stay put.
                 let view = view_frame(&to_affine(h));
-                let (eye, up) = (view.translation, view.matrix3.y_axis);
+                let eye_y = view.translation.y;
                 let world: Vec<usize> = (0..wins.len()).filter(|&k| wins[k].attach == Attach::World).collect();
-                let n = world.len() as f32;
-                for (j, &k) in world.iter().enumerate() {
-                    let t = if n > 1.0 { j as f32 / (n - 1.0) - 0.5 } else { 0.0 };
-                    let pos = base.translation - base.matrix3.z_axis * 0.25 + base.matrix3.x_axis * (t * 0.55 * n.min(4.0));
-                    let p = face_up(pos, eye, up);
+                let poses: Vec<Affine3A> = world.iter().map(|&k| wins[k].world).collect();
+                let dy = layout_eye_y.map_or(0.0, |y| eye_y - y);
+                let d = layout_recenter(&poses, &view, DASH_DISTANCE_M + 0.25, dy);
+                layout_eye_y = Some(eye_y);
+                for &k in &world {
+                    let p = d * wins[k].world;
                     let _ = overlay.set_transform_absolute(wins[k].panel.handle, &from_affine(&p));
                     wins[k].world = p;
                 }
