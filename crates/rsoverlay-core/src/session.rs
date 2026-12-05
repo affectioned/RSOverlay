@@ -17,8 +17,13 @@ use std::f32::consts::{PI, TAU};
 const MAX_TURN_RATE: f32 = 4.0 * PI;
 /// Looking this close to straight up or down, the heading is noise.
 const MIN_HORIZONTAL_FORWARD: f32 = 0.25;
-/// Head movement below this since the last anchor is jitter.
-pub const WALK_STEP_M: f32 = 0.03;
+/// Movement below this since the last counted spot isn't walking: about
+/// half a step. At 3 cm, looking around and swaying added up to metres
+/// without a step taken (owner: "11 m", standing in place).
+pub const WALK_STEP_M: f32 = 0.30;
+/// The neck, in the head's frame (metres; -Z forward, +Y up): the eyes
+/// swing around it when you turn or nod, so walking is measured here.
+const NECK: [f32; 3] = [0.0, -0.10, 0.09];
 /// More than this in one sample (and faster than a sprint) is a jump:
 /// relocalisation or a teleport.
 pub const WALK_JUMP_M: f32 = 0.5;
@@ -43,6 +48,13 @@ pub fn head_of(m: &[[f32; 4]; 3]) -> (Option<f32>, [f32; 2]) {
     let (fx, fz) = (-m[0][2], -m[2][2]);
     let yaw = (fx.hypot(fz) >= MIN_HORIZONTAL_FORWARD).then(|| (-fx).atan2(-fz));
     (yaw, [m[0][3], m[2][3]])
+}
+
+/// The neck's floor position (x, z) under a raw-space head pose: turning
+/// and nodding move the eyes, not this.
+pub fn neck_of(m: &[[f32; 4]; 3]) -> [f32; 2] {
+    let at = |r: usize| m[r][0] * NECK[0] + m[r][1] * NECK[1] + m[r][2] * NECK[2] + m[r][3];
+    [at(0), at(2)]
 }
 
 /// Headsets without a cable to twist: the Steam Frame, and PC VR streamed
@@ -236,10 +248,8 @@ pub struct Session {
 impl Session {
     /// One HMD sample: the raw-space pose, `None` unless tracking is OK.
     pub fn head(&mut self, now: f64, pose: Option<&[[f32; 4]; 3]>) {
-        let (yaw, pos) = match pose.map(head_of) {
-            Some((y, p)) => (y, Some(p)),
-            None => (None, None),
-        };
+        let yaw = pose.and_then(|p| head_of(p).0);
+        let pos = pose.map(neck_of);
         if !self.wireless {
             self.twist.update(now, yaw);
         }
@@ -308,6 +318,44 @@ mod tests {
         // Looking straight up: no heading.
         let up = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.6], [0.0, -1.0, 0.0, 0.0]];
         assert_eq!(head_of(&up).0, None);
+    }
+
+    /// Head pose turned `yaw` and pitched `pitch` (nod) about the neck
+    /// at floor position (x, z): the eyes sit ahead of and above it.
+    fn look(yaw: f32, pitch: f32, x: f32, z: f32) -> [[f32; 4]; 3] {
+        let (cy, sy, cp, sp) = (yaw.cos(), yaw.sin(), pitch.cos(), pitch.sin());
+        // R = Ry(yaw) * Rx(pitch)
+        let r = [[cy, sy * sp, sy * cp], [0.0, cp, -sp], [-sy, cy * sp, cy * cp]];
+        let mut m = [[0.0; 4]; 3];
+        for i in 0..3 {
+            m[i][..3].copy_from_slice(&r[i]);
+            // eyes = neck - R * NECK
+            m[i][3] = [x, 1.5, z][i] - (r[i][0] * NECK[0] + r[i][1] * NECK[1] + r[i][2] * NECK[2]);
+        }
+        m
+    }
+
+    /// Owner: "I def didn't walk 11 m". Looking around, nodding and
+    /// swaying in place for ten minutes walks nowhere; then real steps
+    /// still count.
+    #[test]
+    fn looking_around_and_swaying_is_not_walking() {
+        let mut s = Session::default();
+        let mut t = 0.0;
+        for i in 0..18_000 {
+            t += STEP;
+            let a = i as f32 * 0.05;
+            let sway = 0.12 * (a * 0.3).sin();
+            s.head(t, Some(&look(1.2 * a.sin(), 0.5 * (a * 1.7).sin(), sway, 0.08 * (a * 0.7).cos())));
+        }
+        assert_eq!(s.walk.metres(), 0.0);
+        // Four metres across the room.
+        for i in 1..=90 {
+            t += STEP;
+            s.head(t, Some(&look(0.0, 0.0, i as f32 * 4.0 / 90.0, 0.0)));
+        }
+        let m = s.walk.metres();
+        assert!((m - 4.0).abs() <= WALK_STEP_M, "{m}");
     }
 
     fn spin(s: &mut Twist, t: &mut f64, from: f32, to: f32, steps: u32) {
@@ -395,16 +443,18 @@ mod tests {
     fn walking_ignores_jumps_and_gaps_keep_moving() {
         let mut w = Walk::default();
         w.update(0.0, Some([0.0, 0.0]));
-        w.update(STEP, Some([0.1, 0.0]));
+        w.update(STEP, Some([0.2, 0.0]));
+        w.update(2.0 * STEP, Some([0.4, 0.0]));
         // Teleport 3 m: not walked.
-        w.update(2.0 * STEP, Some([3.1, 0.0]));
-        assert!((w.metres() - 0.1).abs() < 1e-4);
+        w.update(3.0 * STEP, Some([3.4, 0.0]));
+        assert!((w.metres() - 0.4).abs() < 1e-4);
         // On from the new spot.
-        w.update(3.0 * STEP, Some([3.2, 0.0]));
-        assert!((w.metres() - 0.2).abs() < 1e-4);
+        w.update(4.0 * STEP, Some([3.6, 0.0]));
+        w.update(5.0 * STEP, Some([3.8, 0.0]));
+        assert!((w.metres() - 0.8).abs() < 1e-4);
         // Untracked for two seconds, then 1.5 m away: walked (slower than a sprint).
-        w.update(3.0 * STEP + 2.0, Some([4.7, 0.0]));
-        assert!((w.metres() - 1.7).abs() < 1e-3, "{}", w.metres());
+        w.update(5.0 * STEP + 2.0, Some([5.3, 0.0]));
+        assert!((w.metres() - 2.3).abs() < 1e-3, "{}", w.metres());
         w.reset();
         assert_eq!(w.metres(), 0.0);
     }
