@@ -41,6 +41,21 @@ pub fn model_file(m: VoiceModel) -> ModelFile {
             sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
             bytes: 190_085_487,
         },
+        VoiceModel::Best => ModelFile {
+            file: "ggml-large-v3-turbo-q5_0.bin",
+            sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+            bytes: 574_041_195,
+        },
+    }
+}
+
+/// The model that actually runs: Best takes minutes per message on a
+/// CPU (measured: over 10 min beside a VR game), so there it's Accurate.
+pub fn model_for(m: VoiceModel, on_cpu: bool) -> VoiceModel {
+    if on_cpu && m == VoiceModel::Best {
+        VoiceModel::Accurate
+    } else {
+        m
     }
 }
 
@@ -278,6 +293,10 @@ fn run(dir: &Path, eng: &mut Engine, audio: &[f32], model: VoiceModel, compute: 
     if audio.len() < 8_000 {
         return Ok(String::new());
     }
+    // Linux builds without the `vulkan` feature have the CPU backend only.
+    let compute = if cfg!(all(target_os = "linux", not(whisper_vulkan))) { VoiceCompute::Cpu } else { compute };
+    let on_cpu = choose(compute, vulkan::loader_present(), eng.gpu_failed) != Choice::Gpu;
+    let model = model_for(model, on_cpu);
     let f = model_file(model);
     let path = dir.join(f.file);
     if !model_ready(dir, model) {
@@ -297,8 +316,6 @@ fn run(dir: &Path, eng: &mut Engine, audio: &[f32], model: VoiceModel, compute: 
         std::fs::rename(&tmp, &path).context("saving the speech model")?;
         info!("voice typing: downloaded {}", f.file);
     }
-    // Linux builds without the `vulkan` feature have the CPU backend only.
-    let compute = if cfg!(all(target_os = "linux", not(whisper_vulkan))) { VoiceCompute::Cpu } else { compute };
     loop {
         let choice = choose(compute, vulkan::loader_present(), eng.gpu_failed);
         let want_gpu = choice == Choice::Gpu;
@@ -445,8 +462,15 @@ mod tests {
     }
 
     #[test]
+    fn best_runs_only_on_a_gpu() {
+        assert_eq!(model_for(VoiceModel::Best, false), VoiceModel::Best);
+        assert_eq!(model_for(VoiceModel::Best, true), VoiceModel::Accurate);
+        assert_eq!(model_for(VoiceModel::Fast, true), VoiceModel::Fast);
+    }
+
+    #[test]
     fn model_files_are_whisper_ggml() {
-        for m in [VoiceModel::Fast, VoiceModel::Accurate] {
+        for m in [VoiceModel::Fast, VoiceModel::Accurate, VoiceModel::Best] {
             let f = model_file(m);
             assert!(f.file.starts_with("ggml-") && f.file.ends_with(".bin"));
             assert_eq!(f.sha256.len(), 64);

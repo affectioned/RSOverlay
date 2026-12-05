@@ -2514,6 +2514,7 @@ fn voice_typing(ui: &mut egui::Ui, kb: &mut KeyboardPrefs) {
         for (v, label, tip) in [
             (VoiceModel::Fast, "Fast", "Whisper base, 60 MB download on first use. Quick and fine for short messages."),
             (VoiceModel::Accurate, "Accurate", "Whisper small, 190 MB download on first use. Better with accents and other languages; a bit slower."),
+            (VoiceModel::Best, "Best", "Whisper large-v3-turbo, 574 MB download on first use. By far the best with accents and noisy rooms. Needs the GPU and about 1.6 GB of free video memory: a few seconds per message, slower while a heavy game fills video memory. On the CPU, Accurate is used instead."),
         ] {
             let sel = kb.voice_model == v;
             if ui

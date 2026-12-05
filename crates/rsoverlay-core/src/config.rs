@@ -266,6 +266,9 @@ pub enum VoiceModel {
     Fast,
     /// Whisper small (190 MB): better with accents and other languages.
     Accurate,
+    /// Whisper large-v3-turbo (574 MB): by far the best with accents;
+    /// meant for the GPU (slow on a CPU).
+    Best,
 }
 
 /// Where voice typing runs Whisper. The GPU (any Vulkan one) leaves the

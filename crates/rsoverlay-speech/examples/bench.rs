@@ -1,5 +1,5 @@
 //! Voice typing benchmark and GPU/CPU self-test (no VR, no OpenVR):
-//!   cargo run --release -p rsoverlay-speech --example bench -- <16 kHz mono 16-bit wav> [gpu|cpu] [runs]
+//!   cargo run --release -p rsoverlay-speech --example bench -- <16 kHz mono 16-bit wav> [gpu|cpu] [runs] [fast|accurate|best]
 //! Logs the model load time, the warm-up (first run: shader compilation on
 //! the GPU) and each transcription, then the text.
 
@@ -12,14 +12,19 @@ fn main() {
     let wav = a.next().expect("wav path");
     let compute = if a.next().as_deref() == Some("cpu") { VoiceCompute::Cpu } else { VoiceCompute::Gpu };
     let runs: usize = a.next().and_then(|r| r.parse().ok()).unwrap_or(3);
+    let model = match a.next().as_deref() {
+        Some("accurate") => VoiceModel::Accurate,
+        Some("best") => VoiceModel::Best,
+        _ => VoiceModel::Fast,
+    };
     let b = std::fs::read(wav).unwrap();
     let data = b.windows(4).position(|w| w == b"data").unwrap() + 8;
     let audio: Vec<f32> = b[data..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect();
     let dir = rsoverlay_core::config::models_dir();
     let mut s = Speech::spawn(dir.clone());
-    s.warm_up(&dir, VoiceModel::Fast, compute);
+    s.warm_up(&dir, model, compute);
     for i in 0..runs {
-        s.transcribe(audio.clone(), VoiceModel::Fast, compute);
+        s.transcribe(audio.clone(), model, compute);
         loop {
             match s.poll() {
                 Some(Event::Text(t)) => {
