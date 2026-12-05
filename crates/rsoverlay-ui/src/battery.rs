@@ -17,6 +17,9 @@ pub struct BatteryReading {
     /// 0.0..=1.0
     pub fraction: f32,
     pub charging: bool,
+    /// SteamVR has no level for it: shown as "–", no estimate, alert or
+    /// OSC value.
+    pub unknown: bool,
     /// The device's SteamVR icon as an alpha mask (white, shape in alpha),
     /// loaded from the user's SteamVR install. `None` → our own icon.
     pub icon: Option<std::sync::Arc<egui::ColorImage>>,
@@ -92,7 +95,7 @@ pub struct Estimate {
 
 impl BatteryEstimator {
     pub fn update(&mut self, now_s: f64, readings: &[BatteryReading]) {
-        for r in readings {
+        for r in readings.iter().filter(|r| !r.unknown) {
             let (charging, q) = self.hist.entry(r.id).or_insert_with(|| (r.charging, Default::default()));
             if *charging != r.charging {
                 *charging = r.charging;
@@ -112,6 +115,9 @@ impl BatteryEstimator {
     /// (tester: only one of two controllers showed a playtime: one had
     /// dropped 2 % already, the other not yet).
     pub fn estimate(&self, r: &BatteryReading) -> Option<Estimate> {
+        if r.unknown {
+            return None;
+        }
         if let Some(e) = self.own(r) {
             return Some(e);
         }
@@ -199,7 +205,7 @@ pub const CHARGE_FALL: f32 = 0.01;
 
 impl ChargeSense {
     pub fn apply(&mut self, readings: &mut [BatteryReading]) {
-        for r in readings.iter_mut() {
+        for r in readings.iter_mut().filter(|r| !r.unknown) {
             let f = r.fraction;
             let e = self.seen.entry(r.id).or_insert((f, f, false));
             if e.2 {
@@ -248,7 +254,7 @@ impl LowBatteryWatch {
         let warn = f32::from(warn_pct) / 100.0;
         let rearm = f32::from(warn_pct.saturating_add(REARM_MARGIN_PCT)) / 100.0;
         let mut out = Vec::new();
-        for r in readings {
+        for r in readings.iter().filter(|r| !r.unknown) {
             let Some(bit) = 1u64.checked_shl(r.id) else { continue };
             let armed = self.alerted & bit == 0;
             if r.charging || r.fraction >= rearm {
@@ -264,6 +270,22 @@ impl LowBatteryWatch {
             }
         }
         out
+    }
+}
+
+impl BatteryReading {
+    /// "83%", or "–" when SteamVR has no level.
+    pub fn level_text(&self) -> String {
+        if self.unknown {
+            "–".into()
+        } else {
+            format!("{}%", pct(self.fraction))
+        }
+    }
+
+    /// Below `warn_pct` and not charging (never for an unknown level).
+    pub fn is_low(&self, warn_pct: u32) -> bool {
+        !self.unknown && !self.charging && pct(self.fraction) < warn_pct
     }
 }
 
@@ -340,14 +362,16 @@ fn device_toggles(ui: &mut egui::Ui, readings: &[BatteryReading], hidden: &mut V
 }
 
 fn row(ui: &mut egui::Ui, r: &BatteryReading, est: Option<Estimate>, warn_pct: u8, accent: egui::Color32) {
-    let low = !r.charging && pct(r.fraction) < u32::from(warn_pct);
+    let low = !r.unknown && !r.charging && pct(r.fraction) < u32::from(warn_pct);
     let fill = if low { theme::DANGER } else { accent };
     ui.horizontal(|ui| {
         let (ir, _) = ui.allocate_exact_size(egui::vec2(26.0, 20.0), egui::Sense::hover());
         paint_device_icon(ui, r, ir, fill);
         ui.label(theme::body_muted(&r.label));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let text = if r.charging {
+            let text = if r.unknown {
+                "–".to_string()
+            } else if r.charging {
                 format!("⚡{}%", pct(r.fraction))
             } else {
                 format!("{}%", pct(r.fraction))
@@ -411,7 +435,7 @@ impl BatteryOsc {
             self.last_full = Some(now);
         }
         let mut out = Vec::new();
-        for r in readings {
+        for r in readings.iter().filter(|r| !r.unknown) {
             let changed = match self.last.get(&r.id) {
                 None => true,
                 Some(&(f, c)) => (f - r.fraction).abs() >= 0.01 || c != r.charging,
@@ -448,7 +472,7 @@ mod tests {
     fn rising_battery_counts_as_charging() {
         let mut s = ChargeSense::default();
         let mut at = |f: f32, reported: bool| {
-            let mut r = vec![BatteryReading { id: 1, label: "Left hand".into(), fraction: f, charging: reported, icon: None }];
+            let mut r = vec![BatteryReading { id: 1, label: "Left hand".into(), fraction: f, charging: reported, unknown: false, icon: None }];
             s.apply(&mut r);
             r[0].charging
         };
@@ -605,6 +629,23 @@ mod tests {
         let est = e.estimate(&r).unwrap();
         assert!(est.charging);
         assert!((est.secs / 60.0 - (1.0 - 0.56) / 0.024).abs() < 1.0);
+    }
+
+    /// Owner: a third tracker SteamVR gives no level for. Listed as "–",
+    /// never low, never estimated, nothing sent over OSC.
+    #[test]
+    fn an_unknown_level_is_shown_but_never_used() {
+        let t = BatteryReading { id: 7, label: "Tracker · VIVE Tracker 3.0".into(), unknown: true, ..Default::default() };
+        let other = BatteryReading { id: 8, label: t.label.clone(), fraction: 0.9, ..Default::default() };
+        assert_eq!(t.level_text(), "–");
+        assert!(!t.is_low(20));
+        let mut e = BatteryEstimator::default();
+        for i in 0..=200 {
+            let o = BatteryReading { fraction: 0.9 - i as f32 * 0.001, ..other.clone() };
+            e.update(i as f64 * 5.0, &[t.clone(), o]);
+        }
+        assert!(e.estimate(&t).is_none(), "borrowed a sibling's rate");
+        assert!(LowBatteryWatch::default().update(std::slice::from_ref(&t), 20).is_empty());
     }
 
     #[test]

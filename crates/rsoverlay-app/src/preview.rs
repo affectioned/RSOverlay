@@ -273,6 +273,7 @@ pub fn seed_dev_view(
             label: label.into(),
             fraction,
             charging,
+            unknown: false,
             icon: if use_icons { icons.for_label(label) } else { None },
         };
         dev.set_batteries(vec![

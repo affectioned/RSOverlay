@@ -79,6 +79,9 @@ pub struct LaserInput {
     /// 0 = raw, 1 = heavy. Velocity-adaptive: slow moves are steadied,
     /// fast moves pass through (XSO-style "responsive when fast").
     pub smoothing: f32,
+    /// Steady pointer level (Settings › Accessibility, 0..1): a shaky
+    /// press may wander further before it counts as a drag.
+    pub steady: f32,
     /// Stick-scroll multiplier (Settings › Pointer).
     pub scroll_mult: f32,
     smoothed: Option<egui::Pos2>,
@@ -94,6 +97,15 @@ pub struct LaserInput {
     consumed: bool,
     /// Last click (release) position + time, for double-click assist.
     last_click: Option<(egui::Pos2, f32)>,
+}
+
+impl LaserInput {
+    /// How far a press may move and still be a click: [`DRAG_SLOP`],
+    /// up to 2.5× that with Steady pointer at Strong (shaky hands turned
+    /// clicks into little drags).
+    pub fn slop(&self) -> f32 {
+        DRAG_SLOP * (1.0 + 1.5 * self.steady.clamp(0.0, 1.0))
+    }
 }
 
 fn slot(h: Hand) -> usize {
@@ -157,7 +169,7 @@ impl LaserInput {
         // Stabilise: while held and within the slop, report the anchor.
         let hit = hit.map(|pos| match self.press_anchor {
             Some(a) if self.pressed && !self.dragging => {
-                if pos.distance(a) > DRAG_SLOP {
+                if pos.distance(a) > self.slop() {
                     self.dragging = true;
                     pos
                 } else {
@@ -191,7 +203,7 @@ impl LaserInput {
             if pressed_now == Some(s.hand) && !self.pressed && hit.is_some() {
                 // Double-click assist: snap onto the previous click.
                 if let (Some(p), Some((at, t))) = (self.last_pos, self.last_click) {
-                    if self.clock - t <= self.double_click_s && p.distance(at) <= DRAG_SLOP {
+                    if self.clock - t <= self.double_click_s && p.distance(at) <= self.slop() {
                         self.last_pos = Some(at);
                         out.events.push(egui::Event::PointerMoved(at));
                     }
@@ -451,6 +463,23 @@ mod tests {
         let f = l.update(&[s(Hand::Right, Some((108.0, 106.0)), 0.0)], 0.011);
         assert!(f.events.iter().any(|e| matches!(e,
             egui::Event::PointerButton { pos, pressed: false, .. } if *pos == egui::pos2(100.0, 100.0))));
+    }
+
+    /// Shaky hands with Steady pointer at Strong: a 45 pt wobble during
+    /// the press is still a click on the spot; off, it's a drag.
+    #[test]
+    fn a_steady_pointer_forgives_a_bigger_wobble() {
+        let wobble = |steady: f32| {
+            let mut l = LaserInput { steady, ..Default::default() };
+            l.update(&[s(Hand::Right, Some((100.0, 100.0)), 0.0)], 0.011);
+            l.update(&[s(Hand::Right, Some((100.0, 100.0)), 0.9)], 0.011);
+            l.update(&[s(Hand::Right, Some((136.0, 127.0)), 0.9)], 0.011);
+            l.update(&[s(Hand::Right, Some((136.0, 127.0)), 0.0)], 0.011)
+        };
+        let at_anchor = |f: &LaserFrame| f.events.iter().any(|e| matches!(e,
+            egui::Event::PointerButton { pos, pressed: false, .. } if *pos == egui::pos2(100.0, 100.0)));
+        assert!(at_anchor(&wobble(0.85)), "Strong: still a click where it started");
+        assert!(!at_anchor(&wobble(0.0)), "Off: the same wobble is a drag");
     }
 
     #[test]

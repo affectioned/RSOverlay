@@ -1939,6 +1939,14 @@ fn reset_card(ui: &mut egui::Ui, armed_at: &mut Option<f64>, bindings_armed_at: 
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Steady pointer choices: name, smoothing level, what it's for.
+const STEADY: [(&str, f32, &str); 4] = [
+    ("Off", 0.0, "The laser follows your hand exactly"),
+    ("Light", 0.35, "Takes the edge off a slight tremor"),
+    ("Medium", 0.6, "For noticeably shaky hands"),
+    ("Strong", 0.85, "For strong tremors: steadiest aim, clicks forgive the most wobble"),
+];
+
 fn accessibility_card(ui: &mut egui::Ui, steady: &mut f32, scale: &mut f32, lasers: &mut bool, laser_angle: &mut f32, pointer_size: &mut f32, reduce_motion: &mut bool, accent: egui::Color32) {
     theme::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -1949,16 +1957,22 @@ fn accessibility_card(ui: &mut egui::Ui, steady: &mut f32, scale: &mut f32, lase
             crate::theme::fit_slider(ui);
             ui.add(egui::Slider::new(scale, 0.8..=1.6).fixed_decimals(1).suffix("×"));
         });
+        // Steady pointer as four plain choices (owner, shaky hands: a
+        // 0–100 % slider said nothing about what to pick).
         ui.horizontal(|ui| {
             ui.label(theme::body_muted("Steady pointer"));
-            crate::theme::fit_slider(ui);
-            ui.add(egui::Slider::new(steady, 0.0..=1.0).fixed_decimals(2).custom_formatter(|v, _| match v {
-                v if v < 0.01 => "Off".into(),
-                v => format!("{:.0}%", v * 100.0),
-            }));
-        })
-        .response
-        .on_hover_text("For shaky hands: steadies the laser while you hold it still, and stays quick when you move on purpose. The beam, cursor, keys and clicks all follow the steadied laser.");
+            let now = STEADY.iter().min_by(|a, b| (a.1 - *steady).abs().total_cmp(&(b.1 - *steady).abs())).map(|s| s.0);
+            for (name, v, tip) in STEADY {
+                if ui.selectable_label(now == Some(name), name).on_hover_text(tip).clicked() {
+                    *steady = v;
+                }
+            }
+        });
+        ui.label(
+            egui::RichText::new("For shaky hands: the laser holds still while you aim and stays quick when you move on purpose. Stronger also lets a click wobble more before it becomes a drag.")
+                .size(theme::SIZE_CAPTION + 1.0)
+                .color(theme::fg_muted()),
+        );
         ui.checkbox(lasers, "Laser beams").on_hover_text("Draw a beam from each controller while it points at a panel");
         ui.horizontal(|ui| {
             ui.label(theme::body_muted("Laser angle"));

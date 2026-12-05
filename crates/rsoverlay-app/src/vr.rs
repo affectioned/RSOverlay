@@ -1547,7 +1547,7 @@ mod imp {
                     let devices = sys.batteries();
                     // What SteamVR reports, logged on change (tester: the
                     // charging mark only showed at 100 %).
-                    let summary: String = devices.iter().map(|d| format!("{} {:.0}%{} ", d.index, d.fraction * 100.0, if d.charging { " charging" } else { "" })).collect();
+                    let summary: String = devices.iter().map(|d| if d.unknown { format!("{} ?% ", d.index) } else { format!("{} {:.0}%{} ", d.index, d.fraction * 100.0, if d.charging { " charging" } else { "" }) }).collect();
                     if summary != battery_logged {
                         info!("batteries (SteamVR): {summary}");
                         battery_logged = summary;
@@ -2717,6 +2717,7 @@ mod imp {
                 // The ray is already steadied (RayStabilizer): smoothing
                 // here again would put clicks off the drawn cursor.
                 p.smoothing = 0.0;
+                p.steady = dev_view.cursor_smoothing;
                 p.scroll_mult = dev_view.scroll_speed;
                 p.long_press_s = dev_view.pointer.long_press_secs();
                 p.double_click_s = dev_view.pointer.double_click_s;
@@ -3092,6 +3093,8 @@ mod imp {
                     keyboard.suggestions = dev_view.kb_prefs.suggestions;
                     keyboard.swipe_typing = dev_view.kb_prefs.swipe;
                     kf = keyboard.frame(ctx, &hands, time, accent, internal);
+                    // The bar's Swipe button: saved like the Settings box.
+                    dev_view.kb_prefs.swipe = keyboard.swipe_typing;
                     if let Some((2, h)) = hud {
                         rsoverlay_ui::shell::paint_grab_hud(ctx, h, accent);
                     }
@@ -4325,6 +4328,7 @@ mod imp {
             label,
             fraction: d.fraction,
             charging: d.charging,
+            unknown: d.unknown,
             icon: None,
         }
     }

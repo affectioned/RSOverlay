@@ -360,12 +360,11 @@ fn icon_button(ui: &mut egui::Ui, src: egui::ImageSource<'static>, active: bool,
 }
 
 fn battery_chip(ui: &mut egui::Ui, b: &BatteryReading, _accent: egui::Color32) {
-    let pct = (b.fraction * 100.0).round() as u32;
-    let low = !b.charging && pct < 20;
+    let low = b.is_low(20);
     // With a SteamVR icon the icon names the device; otherwise "L", "HMD"…
     let has_icon = b.icon.is_some();
     let short = if has_icon { String::new() } else { format!("{} ", short_device_label(&b.label)) };
-    let text = if b.charging { format!("{short}⚡{pct}%") } else { format!("{short}{pct}%") };
+    let text = if b.charging { format!("{short}⚡{}", b.level_text()) } else { format!("{short}{}", b.level_text()) };
     // Painted rather than a Frame: a Frame in a right-to-left row
     // stretches to the full header height.
     let font = egui::FontId::proportional(theme::SIZE_CAPTION + 1.0);

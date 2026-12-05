@@ -808,6 +808,9 @@ pub struct DeviceBattery {
     /// 0.0..=1.0, as OpenVR reports it.
     pub fraction: f32,
     pub charging: bool,
+    /// A tracker or controller SteamVR has no battery level for (owner:
+    /// one of three VIVE Trackers reported none and simply wasn't listed).
+    pub unknown: bool,
     /// The driver's own icon for this device ("{driver}/icons/….png").
     pub icon: Option<String>,
     /// The device's driver resource root ("indexcontroller", …).
@@ -923,18 +926,21 @@ impl<'a> System<'a> {
                     sys::ETrackedDeviceClass_GenericTracker => DeviceKind::Tracker,
                     _ => continue,
                 };
-                if self.bool_prop(i, sys::Prop_DeviceProvidesBatteryStatus_Bool) != Some(true) {
-                    continue;
-                }
-                let Some(fraction) = self.float_prop(i, sys::Prop_DeviceBatteryPercentage_Float)
-                else {
-                    continue;
+                let provides = self.bool_prop(i, sys::Prop_DeviceProvidesBatteryStatus_Bool);
+                let level = self.float_prop(i, sys::Prop_DeviceBatteryPercentage_Float);
+                let fraction = match (provides, level) {
+                    (Some(true), Some(f)) => Some(f),
+                    // Says nothing at all: still a device you wear, shown
+                    // without a level. A plain "no battery" is left out.
+                    (None, None) if matches!(kind, DeviceKind::Tracker | DeviceKind::Controller) => None,
+                    _ => continue,
                 };
                 out.push(DeviceBattery {
                     index: i,
                     kind,
                     model: self.string_prop(i, sys::Prop_ModelNumber_String).unwrap_or_default(),
-                    fraction: fraction.clamp(0.0, 1.0),
+                    fraction: fraction.unwrap_or(0.0).clamp(0.0, 1.0),
+                    unknown: fraction.is_none(),
                     charging: self.bool_prop(i, sys::Prop_DeviceIsCharging_Bool).unwrap_or(false),
                     icon: self.string_prop(i, sys::Prop_NamedIconPathDeviceReady_String).filter(|s| !s.is_empty()),
                     resource_root: self.string_prop(i, sys::Prop_ResourceRoot_String).filter(|s| !s.is_empty()),

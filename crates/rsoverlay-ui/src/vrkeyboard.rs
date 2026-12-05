@@ -952,6 +952,8 @@ impl VrKeyboard {
         let fav_r = place(44.0, true);
         let repeat_r = place(100.0, !minimal);
         let vrc_r = place(84.0, true);
+        // Swipe typing on / off right here (owner: not deep in Settings).
+        let swipe_r = place(72.0, !minimal);
         // Full has Cut / Copy / Paste keys, and a numpad switch here instead.
         let paste_r = place(62.0, !minimal && !full);
         let copy_r = place(62.0, !minimal && !full);
@@ -1102,6 +1104,12 @@ impl VrKeyboard {
                 }
                 if numpad_r.contains(p) {
                     self.hide_numpad = !self.hide_numpad;
+                    out.haptic.push(hand);
+                    continue;
+                }
+                if swipe_r.contains(p) {
+                    self.swipe_typing = !self.swipe_typing;
+                    self.swipe = [None, None];
                     out.haptic.push(hand);
                     continue;
                 }
@@ -1408,7 +1416,7 @@ impl VrKeyboard {
             self.draw_favs(&painter, &favs, &hovered, accent);
         }
         // Bar buttons — vector-drawn so they never depend on font coverage.
-        for (r, on) in [(fav_r, self.fav_open), (lock_r, self.locked_pos), (close_r, false), (repeat_r, self.auto_repeat), (vrc_r, self.vrchat), (copy_r, false), (paste_r, false), (size_r, self.layout != KbLayout::Compact), (numpad_r, numpad)] {
+        for (r, on) in [(fav_r, self.fav_open), (lock_r, self.locked_pos), (close_r, false), (repeat_r, self.auto_repeat), (vrc_r, self.vrchat), (swipe_r, self.swipe_typing), (copy_r, false), (paste_r, false), (size_r, self.layout != KbLayout::Compact), (numpad_r, numpad)] {
             if !r.is_positive() {
                 continue;
             }
@@ -1443,7 +1451,7 @@ impl VrKeyboard {
         crate::icons::paint(&painter, star, egui::Rect::from_center_size(fav_r.center(), egui::vec2(22.0, 22.0)), if self.fav_open { accent } else { theme::fg_primary() });
         draw_lock(&painter, lock_r.center(), self.locked_pos, if self.locked_pos { egui::Stroke::new(2.0_f32, accent) } else { stroke });
         draw_close(&painter, close_r.center(), stroke);
-        for (r, t, on) in [(vrc_r, "VRChat", self.vrchat), (copy_r, "Copy", false), (paste_r, "Paste", false), (size_r, self.layout.label(), self.layout != KbLayout::Compact), (numpad_r, "Numpad", numpad)] {
+        for (r, t, on) in [(vrc_r, "VRChat", self.vrchat), (swipe_r, "Swipe", self.swipe_typing), (copy_r, "Copy", false), (paste_r, "Paste", false), (size_r, self.layout.label(), self.layout != KbLayout::Compact), (numpad_r, "Numpad", numpad)] {
             if !r.is_positive() {
                 continue;
             }

@@ -438,8 +438,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
             for (j, b) in line.iter().enumerate() {
                 let i = row_i * per_row + j;
                 let c = egui::Rect::from_min_size(egui::pos2(r5.left() + j as f32 * tw, r5.top()), egui::vec2(tw, r5.height())).shrink(6.0);
-                let pct = (b.fraction * 100.0).round() as u32;
-                let col = if !b.charging && pct < 20 { theme::DANGER } else { accent };
+                let col = if b.is_low(20) { theme::DANGER } else { accent };
                 let icon_r = egui::Rect::from_center_size(egui::pos2(c.left() + 18.0, c.center().y - 4.0), egui::vec2(28.0, 22.0));
                 crate::battery::paint_device_icon(ui, b, icon_r, col);
                 // Charging: a bolt badge on the icon, at any level.
@@ -458,7 +457,7 @@ pub fn show(ctx: &egui::Context, d: &WristData) -> WristAction {
                 // estimate goes on its own line under the percentage.
                 let text_clip = egui::Rect::from_min_max(egui::pos2(c.left() + 34.0, c.top()), c.max);
                 let p = ui.painter().with_clip_rect(text_clip);
-                let pct_txt = format!("{pct}%");
+                let pct_txt = b.level_text();
                 let est = d.estimates.get(i).cloned().flatten().filter(|_| !b.charging);
                 let x = c.left() + 38.0;
                 match est {
