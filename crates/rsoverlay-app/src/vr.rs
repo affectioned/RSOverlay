@@ -1175,6 +1175,9 @@ mod imp {
         // RSPlayspace tells us when it pauses its offset for SteamVR's
         // dashboard; windows stay put through it (rsoverlay_openvr::room_pause).
         let mut room_pause = vr.room_pause_reader();
+        // Headset brightness / warmth (SteamVR colour gain).
+        let gain_store = vr.float_settings().map(super::GainStore);
+        let mut headset_seen: Option<(u32, bool, Option<[u32; 3]>)> = None;
         let system = vr
             .system()
             .map_err(|e| warn!("IVRSystem unavailable — no controllers / battery: {e}"))
@@ -4284,6 +4287,22 @@ mod imp {
 
             dev_view.record_frame_ms(frame_start.elapsed().as_secs_f32() * 1000.0);
 
+            if let Some(store) = &gain_store {
+                let warm = dev_view.headset_warmth();
+                let h = &dev_view.night_light.headset;
+                let want = (h.brightness().to_bits(), h.warm_everything, warm.map(|w| w.map(f32::to_bits)));
+                if headset_seen != Some(want) {
+                    headset_seen = Some(want);
+                    rsoverlay_core::headset::apply(store, &mut dev_view.night_light.headset, warm);
+                    use rsoverlay_core::headset::{Store, KEYS};
+                    info!(
+                        "headset: brightness {:.2}, warm {:?} -> SteamVR colour gain {:?}",
+                        dev_view.night_light.headset.brightness(),
+                        warm,
+                        KEYS.map(|k| store.get(k))
+                    );
+                }
+            }
             let tint = dev_view.overlay_tint();
             wrist.apply_tint(&overlay, [tint[0], tint[1], tint[2], tint[3] * dev_view.vr_wrist_opacity]);
             dash.apply_tint(&overlay, tint);
@@ -4785,3 +4804,18 @@ mod imp {
 }
 
 pub use imp::run;
+
+/// SteamVR's colour-gain settings for `rsoverlay_core::headset`.
+struct GainStore<'a>(rsoverlay_openvr::FloatSettings<'a>);
+
+impl rsoverlay_core::headset::Store for GainStore<'_> {
+    fn get(&self, k: &str) -> Option<f32> {
+        self.0.get_or(rsoverlay_core::headset::SECTION, k, 1.0)
+    }
+    fn set(&self, k: &str, v: f32) -> bool {
+        self.0.set(rsoverlay_core::headset::SECTION, k, v)
+    }
+    fn remove(&self, k: &str) -> bool {
+        self.0.remove(rsoverlay_core::headset::SECTION, k)
+    }
+}

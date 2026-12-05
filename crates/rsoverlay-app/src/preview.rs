@@ -307,6 +307,7 @@ pub fn seed_dev_view(
         dev.night_light.strength = n.strength.clamp(0.0, 1.0);
         dev.night_light.start_hour = n.start_hour.min(23);
         dev.night_light.end_hour = n.end_hour.min(23);
+        dev.night_light.headset = cfg.headset.clone();
     }
     if let Some((x, y, z)) = test.overlay_pos {
         dev.placement.offset_x = x;
@@ -516,6 +517,7 @@ pub fn config_from_dev_view(
         start_hour: dev.night_light.start_hour,
         end_hour: dev.night_light.end_hour,
     };
+    out.headset = dev.night_light.headset.clone();
     out
 }
 

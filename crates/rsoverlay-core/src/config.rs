@@ -13,6 +13,8 @@ pub struct Config {
     pub appearance: Appearance,
     pub placement: Placement,
     pub night_light: NightLightCfg,
+    /// Whole-headset brightness / warmth (SteamVR colour gain).
+    pub headset: crate::headset::HeadsetCfg,
     pub osc: OscCfg,
     pub vr: VrCfg,
     /// Where things were left in VR, restored next session.

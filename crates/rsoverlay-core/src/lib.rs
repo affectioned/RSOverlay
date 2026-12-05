@@ -4,6 +4,7 @@ pub mod bindings;
 pub mod config;
 pub mod crop;
 pub mod dj;
+pub mod headset;
 pub mod kbfav;
 pub mod layouts;
 pub mod os_theme;

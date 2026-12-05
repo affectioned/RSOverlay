@@ -78,6 +78,9 @@ pub static SCHEMA: Schema = Schema {
         "updates",
         "imports",
         "tutorial",
+        // Headset brightness: this headset's SteamVR settings (and what
+        // to give back), like the hardware it dims.
+        "headset",
         // The sync switch itself is per device.
         "sync",
     ],

@@ -1265,6 +1265,15 @@ impl OpenVr {
         err == sys::EVRSettingsError_None
     }
 
+    /// SteamVR's float settings, for the headset colour gain
+    /// (`rsoverlay_core::headset`).
+    pub fn float_settings(&self) -> Option<FloatSettings<'_>> {
+        let mut init: sys::EVRInitError = 0;
+        // SAFETY: the runtime's FnTable, valid while `self` lives.
+        let ptr = unsafe { (self.fns.vr_get_generic_interface)(sys::IVRSettings_FnTable_Version.as_ptr() as *const _, &mut init) };
+        (!ptr.is_null() && init == sys::EVRInitError_None).then(|| FloatSettings { table: ptr as *const sys::IVRSettingsFnTable, _parent: std::marker::PhantomData })
+    }
+
     /// Watches RSPlayspace's paused-offset settings (see `room_pause`).
     pub fn room_pause_reader(&self) -> Option<room_pause::Reader<'_>> {
         let mut init: sys::EVRInitError = 0;
@@ -1432,6 +1441,49 @@ pub fn pose_translation(x: f32, y: f32, z: f32) -> HmdMatrix34_t {
             [0.0, 1.0, 0.0, y],
             [0.0, 0.0, 1.0, z],
         ],
+    }
+}
+
+/// Read and write SteamVR float settings (`steamvr.vrsettings`).
+pub struct FloatSettings<'a> {
+    table: *const sys::IVRSettingsFnTable,
+    _parent: std::marker::PhantomData<&'a OpenVr>,
+}
+
+impl FloatSettings<'_> {
+    fn names(section: &str, key: &str) -> Option<(CString, CString)> {
+        Some((CString::new(section).ok()?, CString::new(key).ok()?))
+    }
+
+    /// The value in effect; unset with no SteamVR default reads as
+    /// `default`. `None` when SteamVR can't say.
+    pub fn get_or(&self, section: &str, key: &str, default: f32) -> Option<f32> {
+        let (s, k) = Self::names(section, key)?;
+        let mut err = sys::EVRSettingsError_None;
+        // SAFETY: slot 7 of the runtime's table; the strings outlive the call.
+        let v = unsafe { ((*self.table).GetFloat)(s.as_ptr(), k.as_ptr(), &mut err) };
+        match err {
+            sys::EVRSettingsError_None => v.is_finite().then_some(v),
+            sys::EVRSettingsError_UnsetSettingHasNoDefault => Some(default),
+            _ => None,
+        }
+    }
+
+    pub fn set(&self, section: &str, key: &str, v: f32) -> bool {
+        let Some((s, k)) = Self::names(section, key) else { return false };
+        let mut err = sys::EVRSettingsError_None;
+        // SAFETY: slot 3.
+        unsafe { ((*self.table).SetFloat)(s.as_ptr(), k.as_ptr(), v, &mut err) };
+        err == sys::EVRSettingsError_None
+    }
+
+    /// Drop the user's value so SteamVR's default applies again.
+    pub fn remove(&self, section: &str, key: &str) -> bool {
+        let Some((s, k)) = Self::names(section, key) else { return false };
+        let mut err = sys::EVRSettingsError_None;
+        // SAFETY: slot 10.
+        unsafe { ((*self.table).RemoveKeyInSection)(s.as_ptr(), k.as_ptr(), &mut err) };
+        err == sys::EVRSettingsError_None
     }
 }
 

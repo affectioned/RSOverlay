@@ -1160,6 +1160,11 @@ impl DevView {
         self.tint
     }
 
+    /// The night light's warmth for the whole headset right now, if on.
+    pub fn headset_warmth(&self) -> Option<[f32; 3]> {
+        self.night_light.headset_warmth(minute_of_day())
+    }
+
     pub fn notifications_received(&self) -> u64 {
         self.notifications_received
     }
