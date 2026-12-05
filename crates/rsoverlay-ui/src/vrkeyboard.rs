@@ -1361,8 +1361,8 @@ impl VrKeyboard {
             }
             let edge = if mod_locked { egui::Stroke::new(2.0_f32, accent) } else { egui::Stroke::new(1.0_f32, if hover && !lit { theme::fg_faint() } else { theme::stroke_card() }) };
             painter.rect_stroke(face, KEY_RADIUS, edge);
-            // Legends printed like an office keyboard: capital letters,
-            // lowercase word labels with arrows. Sizes from the smaller key
+            // Legends printed like an office keyboard: letters in the case
+            // a press types, lowercase word labels with arrows. Sizes from the smaller key
             // dimension, so they fit at any panel aspect.
             let em = row_h.min(unit);
             let text = match k.kind {
@@ -1391,9 +1391,10 @@ impl VrKeyboard {
                     painter.text(face.center() + egui::vec2(0.0, em * 0.16), egui::Align2::CENTER_CENTER, down, egui::FontId::proportional(em * 0.3), if shifted { theme::fg_muted() } else { color });
                     continue;
                 }
-                // Letters print as capitals, as on a real keyboard.
-                let shown = if text.chars().all(char::is_alphabetic) { text.to_uppercase() } else { text };
-                painter.text(face.center(), egui::Align2::CENTER_CENTER, shown, egui::FontId::proportional(em * 0.32), color);
+                // Letters show what a press types, like a phone: lowercase,
+                // capitals while Shift or Caps Lock is on (owner: always-
+                // capital legends hid both states).
+                painter.text(face.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(em * 0.32), color);
                 continue;
             }
             // Wide keys: a small word in the bottom corner on the
