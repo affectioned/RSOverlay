@@ -76,7 +76,10 @@ fn kind(label: &str) -> String {
     }
 }
 
-pub const EST_WINDOW_S: f64 = 15.0 * 60.0;
+/// An hour: controllers that last many hours lose 2 % only every half
+/// hour or so, and a 15-minute window never saw the 2 % it waits for
+/// (owner, Steam Frame controllers: no playtime ever showed).
+pub const EST_WINDOW_S: f64 = 60.0 * 60.0;
 pub const EST_MIN_SPAN_S: f64 = 120.0;
 pub const EST_MIN_DELTA: f32 = 0.02;
 
@@ -559,6 +562,31 @@ mod tests {
         let est = e.estimate(&last).expect("estimate after 10 min");
         assert!(!est.charging);
         assert!((est.secs / 60.0 - 90.0).abs() < 2.0, "{}", est.secs / 60.0);
+    }
+
+    /// Long-lasting controllers: 4 %/h, whole-percent readings that
+    /// bounce 1 % up and down. An estimate shows within about half an
+    /// hour, and it's in the right range.
+    #[test]
+    fn a_slow_drain_still_gets_an_estimate() {
+        let mut e = BatteryEstimator::default();
+        let mut first = None;
+        let mut last = rd(0, 0.78, false);
+        for i in 0..=720 {
+            let t = i as f64 * 5.0;
+            let true_pct = 78.0 - 4.0 * t / 3600.0;
+            let bounce = if i % 3 == 0 { 0.6 } else { 0.0 };
+            last = rd(0, ((true_pct + bounce).floor() / 100.0) as f32, false);
+            e.update(t, std::slice::from_ref(&last));
+            if first.is_none() && e.estimate(&last).is_some() {
+                first = Some(t);
+            }
+        }
+        let first = first.expect("no estimate in an hour");
+        assert!(first <= 40.0 * 60.0, "first estimate after {} min", first / 60.0);
+        // 74 % at 4 %/h: about 18.5 h.
+        let h = e.estimate(&last).unwrap().secs / 3600.0;
+        assert!((14.0..24.0).contains(&h), "{h} h");
     }
 
     #[test]
