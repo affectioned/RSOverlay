@@ -47,8 +47,10 @@ impl MirrorHandle {
 pub fn paint_typing_focus(ui: &egui::Ui, rect: egui::Rect, focus: Option<egui::Rect>, accent: egui::Color32) {
     if let Some(f) = focus {
         let at = |p: egui::Pos2| rect.min + egui::vec2(p.x * rect.width(), p.y * rect.height());
-        let r = egui::Rect::from_min_max(at(f.min), at(f.max)).shrink(1.5);
-        ui.painter_at(rect.expand(2.0)).rect_stroke(r, 8.0, egui::Stroke::new(3.0_f32, accent));
+        // A quiet hairline: enough to spot, never in the way (owner
+        // found a bold frame too strong).
+        let r = egui::Rect::from_min_max(at(f.min), at(f.max)).shrink(1.0);
+        ui.painter_at(rect.expand(2.0)).rect_stroke(r, 8.0, egui::Stroke::new(1.5_f32, accent.gamma_multiply(0.55)));
     }
 }
 
