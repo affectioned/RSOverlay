@@ -405,6 +405,22 @@ pub enum Dictation {
     Failed(String),
 }
 
+/// A program's name as the keyboard bar shows it: "Discord.exe" →
+/// "Discord", "msedge.exe" → "Edge".
+pub fn target_name(exe: &str) -> String {
+    let stem = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(exe);
+    let known = [
+        ("msedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"), ("explorer", "Explorer"),
+        ("windowsterminal", "Terminal"), ("rsoverlay", "RSOverlay"), ("vrchat", "VRChat"), ("vrmonitor", "SteamVR"),
+    ];
+    if let Some((_, n)) = known.iter().find(|(k, _)| stem.eq_ignore_ascii_case(k)) {
+        return n.to_string();
+    }
+    // Long exe names are cut so the bar keeps room for suggestions.
+    let mut c = stem.chars().take(18);
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
 #[derive(Default)]
 pub struct VrKeyboard {
     mods: HashMap<ScanKey, (Mod, ModState)>,
@@ -469,6 +485,9 @@ pub struct VrKeyboard {
     multi_layout: bool,
     /// Current layout's language ("en-US").
     lang: String,
+    /// The program keys go to ("Discord"), set by the app; the bar
+    /// always names it so typing never lands in a window you can't see.
+    pub target: Option<String>,
     /// Focused window is elevated and we aren't (cached, 0.5 s).
     blocked: bool,
     blocked_at: f64,
@@ -966,7 +985,21 @@ impl VrKeyboard {
         // message, which keeps the left part of the bar).
         let busy_caption = !matches!(self.dictation, Dictation::Idle) || self.blocked;
         let words: Vec<String> = if busy_caption { Vec::new() } else { self.completions().to_vec() };
-        let chip_left = if self.vrchat { bar.left() + (right - bar.left()) * 0.45 } else { bar.left() };
+        // Where keys go, always named at the bar's left (owner typed into
+        // a window they couldn't see); suggestions follow it.
+        let label_font = egui::FontId::proportional(theme::SIZE_CAPTION + 1.0);
+        let target = if internal { Some("RSOverlay") } else { self.target.as_deref() };
+        let target_r = target.filter(|_| !self.vrchat && !busy_caption).map(|t| {
+            let t = t.to_uppercase();
+            let s = if words.is_empty() { format!("TYPING INTO {t}") } else { format!("→ {t}") };
+            let clip = egui::Rect::from_min_max(bar.min, egui::pos2(bar.left() + (right - bar.left()) * 0.7, bar.max.y));
+            painter_bar.with_clip_rect(clip).text(bar.left_center(), egui::Align2::LEFT_CENTER, s, label_font.clone(), accent).intersect(clip)
+        });
+        let chip_left = if self.vrchat {
+            bar.left() + (right - bar.left()) * 0.45
+        } else {
+            target_r.map_or(bar.left(), |r| r.right() + 14.0)
+        };
         let strip = egui::Rect::from_min_max(egui::pos2(chip_left, bar.top()), egui::pos2(right - 8.0, bar.bottom()));
         let chips = chip_layout(&painter, strip, &words);
         let chips_on = !chips.is_empty();
@@ -979,8 +1012,8 @@ impl VrKeyboard {
             caption(&t.to_uppercase(), accent);
         } else if let Dictation::Failed(t) = &self.dictation {
             caption(&format!("Voice typing failed: {t}"), theme::DANGER);
-        } else if chips_on && !self.vrchat {
-            // The chips below say it all.
+        } else if (chips_on || target_r.is_some()) && !self.vrchat {
+            // The target label (drawn above) and chips say it all.
         } else if self.vrchat {
             let shown = if self.vrc_buf.is_empty() { "VRChat message… (Enter sends)".to_string() } else { format!("{}|", self.vrc_buf) };
             painter_bar.text(bar.left_center(), egui::Align2::LEFT_CENTER, shown,
@@ -993,8 +1026,7 @@ impl VrKeyboard {
                 "Focused window runs as administrator — Windows (UAC) blocks VR typing; use your PC keyboard",
                 egui::FontId::proportional(theme::SIZE_CAPTION + 2.0), theme::DANGER);
         } else {
-            painter_bar.text(bar.left_center(), egui::Align2::LEFT_CENTER, "KEYBOARD",
-                egui::FontId::proportional(theme::SIZE_CAPTION + 1.0), theme::fg_muted());
+            painter_bar.text(bar.left_center(), egui::Align2::LEFT_CENTER, "KEYBOARD", label_font.clone(), theme::fg_muted());
         }
 
         let area = egui::Rect::from_min_max(egui::pos2(card.left() + 12.0, bar.bottom() + 4.0), card.max - egui::vec2(12.0, 12.0));
@@ -1621,6 +1653,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_bar_names_programs_plainly() {
+        assert_eq!(target_name("Discord.exe"), "Discord");
+        assert_eq!(target_name("msedge.exe"), "Edge");
+        assert_eq!(target_name("notepad.exe"), "Notepad");
+        assert_eq!(target_name("RSOverlay.EXE"), "RSOverlay");
+    }
+
+    #[test]
     fn every_row_is_fifteen_units() {
         for iso in [false, true] {
             for (i, r) in rows(iso).iter().enumerate() {
@@ -1837,8 +1877,11 @@ mod swipe_frame_tests {
         r.swipe("hello");
         let alts = r.kb.swiped.as_ref().map(|s| s.alts.clone()).unwrap_or_default();
         assert!(!alts.is_empty(), "other readings offered");
-        // Tap the first chip: the bar's left end, vertically centred.
-        let chip = egui::pos2(16.0 + 4.0 + 20.0, 6.0 + 4.0 + TOP_BAR / 2.0);
+        // Tap the first chip: right after the "→ RSOVERLAY" target label
+        // at the bar's left end, vertically centred.
+        let font = egui::FontId::proportional(theme::SIZE_CAPTION + 1.0);
+        let label = r.ctx.fonts(|f| f.layout_no_wrap("→ RSOVERLAY".into(), font, egui::Color32::RED).size().x) + 16.0;
+        let chip = egui::pos2(16.0 + 4.0 + label + 20.0, 6.0 + 4.0 + TOP_BAR / 2.0);
         r.tap(chip);
         assert_eq!(r.text, format!("{} ", alts[0]));
     }

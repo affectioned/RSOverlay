@@ -647,6 +647,12 @@ mod imp {
     }
 
     /// Is any hand on / pressing / scrolling this panel this frame?
+    /// The keyboard bar's name for the program owning `hwnd`.
+    #[cfg(windows)]
+    fn typing_app_name(hwnd: isize) -> Option<String> {
+        rsoverlay_capture::window::window_app(hwnd).map(|exe| rsoverlay_ui::vrkeyboard::target_name(&exe))
+    }
+
     fn sampled_busy(samples: &[HandSample]) -> bool {
         samples.iter().any(|s| s.hit.is_some() || s.trigger > 0.0 || s.stick_x != 0.0 || s.stick_y != 0.0)
     }
@@ -1384,6 +1390,9 @@ mod imp {
         let mut typed: Vec<egui::Event> = Vec::new();
         let mut typed_target: Option<usize> = None;
         let mut prev_text_target: Option<usize> = None;
+        // The desktop window typed keys go to: (last poll, hwnd, name).
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut typing_fg: (f64, Option<isize>, Option<String>) = (f64::NEG_INFINITY, None, None);
         let mut win_seq = 0u32;
         let mut next_group = 0u32;
         let mut typing_sounds = rsoverlay_audio::typing::TypingSounds::new();
@@ -3056,6 +3065,20 @@ mod imp {
             }
             prev_text_target = text_target;
             let internal = text_target.is_some();
+            // Where desktop typing goes, polled while the keyboard is up:
+            // named on its bar, outlined on the window panel showing it.
+            #[cfg(windows)]
+            if kb.visible && time - typing_fg.0 > 0.3 {
+                typing_fg.0 = time;
+                let fg = rsoverlay_capture::window::foreground_window();
+                if fg != typing_fg.1 {
+                    typing_fg = (time, fg, fg.and_then(typing_app_name));
+                }
+            }
+            let typing_into: Option<isize> = if kb.visible && !internal && !keyboard.vrchat { typing_fg.1 } else { None };
+            let kb_target = typing_into.and(typing_fg.2.clone());
+            let kb_target_changed = keyboard.target != kb_target;
+            keyboard.target = kb_target;
             let mut kb_haptics = Vec::new();
             // Voice typing: progress / finished text, and the bar state.
             if let Some(w) = &mute_watch {
@@ -3083,7 +3106,7 @@ mod imp {
             // (it also ends by itself at the time limit).
             dictation.sync_mic(&mut dev_view);
             keyboard.dictation = dictation.state();
-            let kb_busy = sampled_busy(&kb_samples) || hud.is_some_and(|h| h.0 == 2) || kb.last_render == f64::NEG_INFINITY || internal || dictation.recording();
+            let kb_busy = sampled_busy(&kb_samples) || hud.is_some_and(|h| h.0 == 2) || kb.last_render == f64::NEG_INFINITY || internal || dictation.recording() || kb_target_changed;
             if kb.visible && kb.due(time, kb_busy) {
                 let hands: Vec<(laser::Hand, Option<egui::Pos2>, f32)> =
                     kb_samples.iter().map(|s| (s.hand, s.hit, s.trigger)).collect();
@@ -3493,8 +3516,13 @@ mod imp {
                         w.blocked_checked = Some(Instant::now());
                         w.input_blocked = mirror.window_hwnd().is_some_and(rsoverlay_input::elevation::input_blocked);
                     }
-                    let (title, handle_m, attach, blocked) =
+                    #[cfg_attr(not(windows), allow(unused_mut))]
+                    let (title, mut handle_m, attach, blocked) =
                         (mirror.source.label(), mirror.handle(), w.attach, w.input_blocked);
+                    #[cfg(windows)]
+                    if let Some(fg) = typing_into {
+                        handle_m.focus = mirror.focus_rect(fg);
+                    }
                     // Cropped, the panel shows (and hit-tests) part of the
                     // window; in crop mode all of it, the crop outlined.
                     let crop_view = window_panel::CropView { crop: w.crop, editing: w.crop_edit };

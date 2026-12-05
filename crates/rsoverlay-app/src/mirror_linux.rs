@@ -102,6 +102,7 @@ impl GpuMirror {
             cursor: self.cap.cursor().map(|(x, y)| egui::vec2(x, y)),
             resizable: hwnd.is_some() && note.is_none(),
             resize_note: note.or(caveat),
+            focus: None,
         }
     }
 

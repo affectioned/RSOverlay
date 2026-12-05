@@ -31,11 +31,24 @@ pub struct MirrorHandle {
     /// Linux: why the real window can't be resized from VR on this desktop
     /// (or a catch when it can), shown in the window menu.
     pub resize_note: Option<&'static str>,
+    /// Part of the content (0..1 each axis) where typed keys go while the
+    /// keyboard is open: the whole window, or the focused app's window
+    /// inside a monitor mirror. Outlined so typing never lands unseen.
+    pub focus: Option<egui::Rect>,
 }
 
 impl MirrorHandle {
     pub fn full(id: egui::TextureId, width: u32, height: u32) -> Self {
-        Self { id, width, height, uv: egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), cursor: None, resizable: false, resize_note: None }
+        Self { id, width, height, uv: egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), cursor: None, resizable: false, resize_note: None, focus: None }
+    }
+}
+
+/// Outline the part of a mirrored image (in `rect`) that receives typing.
+pub fn paint_typing_focus(ui: &egui::Ui, rect: egui::Rect, focus: Option<egui::Rect>, accent: egui::Color32) {
+    if let Some(f) = focus {
+        let at = |p: egui::Pos2| rect.min + egui::vec2(p.x * rect.width(), p.y * rect.height());
+        let r = egui::Rect::from_min_max(at(f.min), at(f.max)).shrink(1.5);
+        ui.painter_at(rect.expand(2.0)).rect_stroke(r, 8.0, egui::Stroke::new(3.0_f32, accent));
     }
 }
 

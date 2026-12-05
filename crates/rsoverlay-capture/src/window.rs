@@ -37,7 +37,7 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORI
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    EnumWindows, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
     IsWindow, IsWindowVisible, SetForegroundWindow, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
 };
 
@@ -500,6 +500,12 @@ fn process_path(hwnd: isize) -> Option<[u16; 260]> {
         let _ = CloseHandle(h);
         ok.then_some(path)
     }
+}
+
+/// The window that has keyboard focus, i.e. where typed keys go.
+pub fn foreground_window() -> Option<isize> {
+    let h = unsafe { GetForegroundWindow() };
+    (h.0 != 0).then_some(h.0)
 }
 
 /// The program a window belongs to, e.g. "Discord.exe".

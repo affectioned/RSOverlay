@@ -130,7 +130,7 @@ impl GpuMirror {
                     egui::pos2(w as f32 / self.mirror.width as f32, h as f32 / self.mirror.height as f32),
                 );
                 // WGC captures the cursor itself (SetIsCursorCaptureEnabled).
-                MirrorHandle { id: self.tex_id, width: w, height: h, uv, cursor: None, resizable: true, resize_note: None }
+                MirrorHandle { id: self.tex_id, width: w, height: h, uv, cursor: None, resizable: true, resize_note: None, focus: None }
             }
         }
     }
@@ -156,6 +156,24 @@ impl GpuMirror {
         match &self.source {
             CaptureSource::Window { hwnd, .. } => Some(*hwnd),
             CaptureSource::Monitor(_) => None,
+        }
+    }
+
+    /// Where the window `fg` (the one typing goes to) shows in this
+    /// capture, as content 0..1: all of a window capture that is `fg`,
+    /// or `fg`'s rect inside a monitor mirror (clipped to it).
+    pub fn focus_rect(&self, fg: isize) -> Option<egui::Rect> {
+        match &self.source {
+            CaptureSource::Window { hwnd, .. } => (*hwnd == fg).then(|| egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0))),
+            CaptureSource::Monitor(_) => {
+                let g = self.monitor_geom?;
+                let (x, y, w, h) = window::window_frame_rect(fg)?;
+                let u = |px: i32| ((px - g.origin_x) as f32 / g.width.max(1) as f32).clamp(0.0, 1.0);
+                let v = |py: i32| ((py - g.origin_y) as f32 / g.height.max(1) as f32).clamp(0.0, 1.0);
+                let r = egui::Rect::from_min_max(egui::pos2(u(x), v(y)), egui::pos2(u(x + w as i32), v(y + h as i32)));
+                // Nothing when it's on another monitor.
+                (r.width() > 0.01 && r.height() > 0.01).then_some(r)
+            }
         }
     }
 

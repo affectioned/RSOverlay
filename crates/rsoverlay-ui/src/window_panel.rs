@@ -98,8 +98,18 @@ pub fn apply_crop(h: MirrorHandle, crop: &CropRect) -> MirrorHandle {
         height,
         uv: egui::Rect::from_min_max(egui::pos2(u0, v0), egui::pos2(u1, v1)),
         cursor: h.cursor.and_then(|c| crop.from_source((c.x, c.y)).map(|(u, v)| egui::vec2(u, v))),
+        focus: h.focus.and_then(|f| crop_focus(f, crop)),
         ..h
     }
+}
+
+/// A focus rect (source 0..1) as the crop shows it, clipped to the crop;
+/// `None` when none of it is inside.
+fn crop_focus(f: egui::Rect, crop: &CropRect) -> Option<egui::Rect> {
+    let (w, h) = (crop.u1 - crop.u0, crop.v1 - crop.v0);
+    let map = |p: egui::Pos2| egui::pos2(((p.x - crop.u0) / w).clamp(0.0, 1.0), ((p.y - crop.v0) / h).clamp(0.0, 1.0));
+    let r = egui::Rect::from_min_max(map(f.min), map(f.max));
+    (r.width() > 0.01 && r.height() > 0.01).then_some(r)
 }
 
 /// Window sizes on the toolbar's Size menu (outer size, pixels).
@@ -155,6 +165,7 @@ pub fn show(
                         .sense(if editing { egui::Sense::click_and_drag() } else { egui::Sense::click() }),
                 );
                 crate::views::paint_mirror_cursor(ui, rect, m.cursor);
+                crate::views::paint_typing_focus(ui, rect, m.focus, accent);
                 out.image_rect = Some(rect);
                 theme::mark_hit_area(ui.ctx(), rect.expand(2.0));
                 if let Some(cv) = crop.filter(|c| c.editing) {
@@ -793,6 +804,20 @@ mod crop_tests {
         h.uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(0.6, 0.8));
         h.cursor = Some(egui::vec2(0.5, 0.5));
         h
+    }
+
+    #[test]
+    fn the_typing_outline_follows_the_crop_and_goes_when_cropped_away() {
+        let crop = CropRect { u0: 0.5, v0: 0.0, u1: 1.0, v1: 1.0 };
+        let mut h = handle();
+        // A focused window over the left 60% of a monitor: its right
+        // tenth shows in the right-half crop, clipped at the crop's edge.
+        h.focus = Some(egui::Rect::from_min_max(egui::pos2(0.0, 0.2), egui::pos2(0.6, 0.6)));
+        let f = apply_crop(h, &crop).focus.unwrap();
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
+        assert!(close(f.min.x, 0.0) && close(f.max.x, 0.2) && close(f.min.y, 0.2) && close(f.max.y, 0.6), "{f:?}");
+        h.focus = Some(egui::Rect::from_min_max(egui::pos2(0.0, 0.2), egui::pos2(0.4, 0.6)));
+        assert_eq!(apply_crop(h, &crop).focus, None);
     }
 
     #[test]

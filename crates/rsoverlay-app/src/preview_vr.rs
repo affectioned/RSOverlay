@@ -569,6 +569,7 @@ pub fn run(
     }
     if preset == Preset::KeyboardTyping {
         keyboard.suggestions = true;
+        keyboard.target = Some("Discord".into());
         keyboard.set_word_for_preview("keyb");
     }
     if preset == Preset::KeyboardSwipe {
