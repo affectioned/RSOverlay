@@ -143,16 +143,18 @@ pub(crate) fn view_frame(hmd: &Affine3A) -> Affine3A {
     Affine3A::from_cols(Vec3A::Y.cross(z), Vec3A::Y, z, hmd.translation)
 }
 
-/// Recenter that keeps your layout: the rigid move (a turn about the
-/// vertical, a shift) that puts the world-docked `panels` around you the
-/// way they sit around the spot they face. Their distances, sizes and
-/// arrangement don't change (tester: gathering them into one row lost
-/// the layout). `view`: [`view_frame`] now; `fallback_m`: how far ahead a
-/// lone panel (or a flat wall of them, which faces no single spot) lands;
-/// `dy`: how much your eyes rose since the layout was made. `anchor`:
-/// the panel that ends up straight ahead (your main monitor; tester: "main
-/// monitor to the center, second to the right"); none: the layout's middle.
-pub(crate) fn layout_recenter(panels: &[Affine3A], view: &Affine3A, fallback_m: f32, dy: f32, anchor: Option<usize>) -> Affine3A {
+/// Recenter that keeps your layout: the rigid move that puts the
+/// world-docked `panels` around you the way they sit around the spot they
+/// face. Their distances, sizes and arrangement don't change (tester:
+/// gathering them into one row lost the layout). `view`: [`view_frame`]
+/// now, so lying down the layout goes up where you look, not over your
+/// chest (tester). `layout_eye_y`: eye height the layout was made at, so
+/// sitting down or standing up moves it with you. `fallback_m`: how far
+/// ahead a lone panel (or a flat wall of them, which faces no single spot)
+/// lands. `anchor`: the panel that ends up straight ahead (your main
+/// monitor; tester: "main monitor to the center, second to the right");
+/// none: the layout's middle.
+pub(crate) fn layout_recenter(panels: &[Affine3A], view: &Affine3A, fallback_m: f32, layout_eye_y: f32, anchor: Option<usize>) -> Affine3A {
     use glam::{Mat2, Vec2};
     if panels.is_empty() {
         return Affine3A::IDENTITY;
@@ -180,13 +182,11 @@ pub(crate) fn layout_recenter(panels: &[Affine3A], view: &Affine3A, fallback_m: 
     };
     let target = anchor.and_then(|k| panels.get(k)).map_or(centroid, |p| flat(p.translation));
     let ahead = (target - viewer).try_normalize().unwrap_or(-facing);
-    let fwd = flat(-view.matrix3.z_axis).try_normalize().unwrap_or(Vec2::new(0.0, -1.0));
-    // Turn about +Y taking `ahead` onto `fwd` ((x, z) plane: +Y turns z → x).
-    let turn = (ahead.y * fwd.x - ahead.x * fwd.y).atan2(ahead.dot(fwd));
-    let eye = view.translation;
-    Affine3A::from_translation(glam::Vec3::new(eye.x, dy, eye.z))
-        * Affine3A::from_rotation_y(turn)
-        * Affine3A::from_translation(glam::Vec3::new(-viewer.x, 0.0, -viewer.y))
+    // The frame the layout was made in: at the viewer's eyes, level,
+    // −Z towards the anchor. Then carried onto your view now.
+    let z = -Vec3A::new(ahead.x, 0.0, ahead.y);
+    let made = Affine3A::from_cols(Vec3A::Y.cross(z), Vec3A::Y, z, Vec3A::new(viewer.x, layout_eye_y, viewer.y));
+    *view * made.inverse()
 }
 
 /// Pose at `pos` whose +Z (visible face) points at `eye`, upright in the
@@ -2268,7 +2268,7 @@ mod layout_recenter_tests {
         // You walked to (2, 3) and turned to face +X.
         let hmd = Affine3A::from_rotation_translation(Quat::from_rotation_y(-90f32.to_radians()), glam::Vec3::new(2.0, 1.6, 3.0));
         let view = view_frame(&hmd);
-        let d = layout_recenter(&before, &view, 0.95, 0.0, None);
+        let d = layout_recenter(&before, &view, 0.95, 1.6, None);
         let after: Vec<Affine3A> = before.iter().map(|p| d * *p).collect();
         // Each panel is where it was relative to you.
         let old_view = view_frame(&Affine3A::from_translation(glam::Vec3::new(0.0, 1.6, 0.0)));
@@ -2286,7 +2286,7 @@ mod layout_recenter_tests {
     fn a_lone_panel_lands_ahead_facing_you() {
         let p = face(Vec3A::new(5.0, 1.4, 5.0), Vec3A::new(5.0, 1.4, 7.0));
         let view = view_frame(&Affine3A::from_translation(glam::Vec3::new(0.0, 1.6, 0.0)));
-        let q = layout_recenter(&[p], &view, 0.95, 0.0, None) * p;
+        let q = layout_recenter(&[p], &view, 0.95, 1.6, None) * p;
         assert!(close(q.translation, Vec3A::new(0.0, 1.4, -0.95)), "{:?}", q.translation);
         assert!(close(q.matrix3.z_axis, Vec3A::Z));
     }
@@ -2295,7 +2295,7 @@ mod layout_recenter_tests {
     fn standing_up_lifts_the_layout() {
         let before = arc();
         let view = view_frame(&Affine3A::from_translation(glam::Vec3::new(0.0, 1.6, 0.0)));
-        let q = layout_recenter(&before, &view, 0.95, 0.5, None) * before[1];
+        let q = layout_recenter(&before, &view, 0.95, 1.1, None) * before[1];
         assert!(close(q.translation, before[1].translation + Vec3A::new(0.0, 0.5, 0.0)));
     }
 
@@ -2308,9 +2308,26 @@ mod layout_recenter_tests {
         // You turned round to face +Z.
         let hmd = Affine3A::from_rotation_translation(Quat::from_rotation_y(180f32.to_radians()), glam::Vec3::new(0.0, 1.6, 0.0));
         let view = view_frame(&hmd);
-        let d = layout_recenter(&[second, main], &view, 0.95, 0.0, Some(1));
+        let d = layout_recenter(&[second, main], &view, 0.95, 1.6, Some(1));
         let (m, s2) = ((view.inverse() * (d * main)).translation, (view.inverse() * (d * second)).translation);
         assert!(m.x.abs() < 1e-3 && m.z < -1.0, "main ahead: {m:?}");
         assert!(s2.x > 0.5, "second still on the right: {s2:?}");
+    }
+
+    #[test]
+    fn lying_down_the_layout_goes_up_where_you_look() {
+        let eye = Vec3A::new(0.0, 1.6, 0.0);
+        let main = face(Vec3A::new(0.0, 1.5, -1.2), eye);
+        let second = face(Vec3A::new(1.0, 1.5, -0.8), eye);
+        // On your back on a bed, eyes 0.6 m up, looking at the ceiling.
+        let hmd = Affine3A::from_rotation_translation(Quat::from_rotation_x(90f32.to_radians()), glam::Vec3::new(0.0, 0.6, 0.0));
+        let view = view_frame(&hmd);
+        let d = layout_recenter(&[second, main], &view, 0.95, 1.6, Some(1));
+        let m = d * main;
+        assert!(m.translation.y > 1.5, "above you: {:?}", m.translation);
+        assert!(m.matrix3.z_axis.y < -0.9, "facing down at you: {:?}", m.matrix3.z_axis);
+        // Seen from your eyes, still as it was.
+        let rel = (view.inverse() * m).translation;
+        assert!(close(rel, Vec3A::new(0.0, -0.1, -1.2)), "{rel:?}");
     }
 }

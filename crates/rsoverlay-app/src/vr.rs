@@ -1383,6 +1383,8 @@ mod imp {
         // Eye height the window layout was made at (first headset pose,
         // then each recenter): a recenter lifts or lowers the layout with you.
         let mut layout_eye_y: Option<f32> = None;
+        // The view at the last recenter and where it put each window.
+        let mut last_recenter: Option<(Affine3A, Vec<(u32, Affine3A)>)> = None;
         // Keyboard favourites: the list the keyboard shows, and an applied
         // favourite gliding into place.
         let mut kb_favs_seen = rsoverlay_core::kbfav::KbFavourites::default();
@@ -2906,7 +2908,6 @@ mod imp {
                 let eye_y = view.translation.y;
                 let world: Vec<usize> = (0..wins.len()).filter(|&k| wins[k].attach == Attach::World).collect();
                 let poses: Vec<Affine3A> = world.iter().map(|&k| wins[k].world).collect();
-                let dy = layout_eye_y.map_or(0.0, |y| eye_y - y);
                 // Straight ahead: the window showing your main monitor
                 // (Windows puts it at the desktop's 0,0), else the widest.
                 let mons = crate::mirror_source::refresh_monitor_names();
@@ -2917,13 +2918,23 @@ mod imp {
                 let anchor = world.iter().position(|&k| main_mon(k)).or_else(|| {
                     (0..world.len()).max_by(|&a, &b| wins[world[a]].panel.width_m.total_cmp(&wins[world[b]].panel.width_m))
                 });
-                let d = layout_recenter(&poses, &view, DASH_DISTANCE_M + 0.25, dy, anchor);
+                // Nothing moved since the last recenter: follow your head
+                // exactly from there (lying down the layout is tilted, and
+                // reading it again would guess).
+                let same = last_recenter.as_ref().filter(|(_, was)| {
+                    was.len() == world.len() && world.iter().all(|&k| was.iter().any(|(seq, p)| *seq == wins[k].seq && p.abs_diff_eq(wins[k].world, 1e-4)))
+                });
+                let d = match same {
+                    Some((prev, _)) => view * prev.inverse(),
+                    None => layout_recenter(&poses, &view, DASH_DISTANCE_M + 0.25, layout_eye_y.unwrap_or(eye_y), anchor),
+                };
                 layout_eye_y = Some(eye_y);
                 for &k in &world {
                     let p = d * wins[k].world;
                     let _ = overlay.set_transform_absolute(wins[k].panel.handle, &from_affine(&p));
                     wins[k].world = p;
                 }
+                last_recenter = Some((view, world.iter().map(|&k| (wins[k].seq, wins[k].world)).collect()));
                 if kb.visible && !keyboard.locked_pos {
                     let p = keyboard_summon_pose(h);
                     let _ = overlay.set_transform_absolute(kb.handle, &from_affine(&p));
